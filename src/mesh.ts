@@ -294,5 +294,6 @@ export function baseName(name: string): string {
   const file = name.split(/[\\/]/).pop() ?? name
   const dot = file.lastIndexOf('.')
   const stem = (dot > 0 ? file.slice(0, dot) : file).trim()
-  return (stem || 'Imported').slice(0, 64)
+  // Cut by code points (DECK-0003 §1.1): an emoji at the 64th character is kept whole.
+  return [...(stem || 'Imported')].slice(0, 64).join('')
 }

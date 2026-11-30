@@ -205,7 +205,8 @@ export function meshToShard(mesh, options = {}) {
     const budget = options.budget ?? IMPORT_BUDGET_BYTES;
     const maxFaces = options.maxFaces ?? IMPORT_MAX_FACES;
     const unit = options.unit ?? 0;
-    const name = (options.name ?? 'Imported').slice(0, 64);
+    // Cut by code points (DECK-0003 §1.1), as fromPayload reads a name.
+    const name = [...(options.name ?? 'Imported')].slice(0, 64).join('');
     const fallback = options.color ?? IMPORT_DEFAULT_COLOR;
     const snap = snapper(palette);
     const n = mesh.positions.length / 3;

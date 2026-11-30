@@ -15,6 +15,7 @@ export * from './feed.js';
 export * from './fingerprint.js';
 export * from './glow.js';
 export * from './gltf.js';
+export * from './groups.js';
 export { hsvToRgb, rgbToHsv, type Hsv } from './hsv.js';
 export * from './importFile.js';
 export * from './mesh.js';
