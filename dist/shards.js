@@ -15,6 +15,7 @@
  *
  * Pure. The builder store mutates copies of these; the world draws them.
  */
+import { liftGroups, readPayloadGroups, saneStoredGroups, writeGroups } from './groups.js';
 import { applyPose, wrapSpin } from './pose.js';
 import { BUILT_IN, colorAt, indexOf, resolvePalette, toBytes } from './snoPalette.js';
 /**
@@ -78,7 +79,7 @@ const NULL_REFUSED = ['ticks', 'palette', 'facecolors', 'up', 'spin', 'refs', 'p
  * SHOULD NOT write it, and carrying it would write it again on every edit.
  */
 export const PAYLOAD_FIELDS = [
-    'v', 'type', 'name', 'unit', 'extent', 'mode', 'vertices', 'ticks', 'colors', 'faces', 'facecolors', 'palette', 'up', 'spin', 'refs', 'parts', 'opacity', 'objects',
+    'v', 'type', 'name', 'unit', 'extent', 'mode', 'vertices', 'ticks', 'colors', 'faces', 'facecolors', 'palette', 'up', 'spin', 'refs', 'parts', 'opacity', 'objects', 'groups',
 ];
 const everyFieldListed = true;
 void everyFieldListed;
@@ -111,6 +112,10 @@ const LIFTS = {
         const o = readObjects(value);
         return o ? { ...s, objects: o } : s;
     },
+    // 0.1.35: `groups` (DECK-0003 §1.19), read as fromPayload reads it, against
+    // the stored model's lists; the check is compared when groupsOf or toPayload
+    // first needs them. Groups the model already holds win.
+    groups: liftGroups,
 };
 /**
  * `s` with every field in `extra` that this version knows taken out of it:
@@ -282,9 +287,11 @@ export function normalizeStored(saved) {
     const posed = stored.up === undefined || stored.spin === undefined ? { ...s, up: stored.up ?? false, spin: stored.spin ?? 0 } : s;
     const holds = Math.max(LEGACY_MAX_EXTENT, Number.isInteger(posed.extent) ? posed.extent : 0);
     const inTicks = posed.vertices.some((v) => v.t === undefined && v.p.some((c) => Math.abs(c) > holds));
+    // §1.19: the groups checked as a stored model's are (groups.ts saneStoredGroups).
+    // Splitting ticks back out moves no index, so it runs on either result.
     if (!inTicks)
-        return posed;
-    return { ...posed, vertices: posed.vertices.map((v) => vertexAt(v.p, v.c)) };
+        return saneStoredGroups(posed);
+    return saneStoredGroups({ ...posed, vertices: posed.vertices.map((v) => vertexAt(v.p, v.c)) });
 }
 /** The grid half-width a shard needs to hold every vertex it has. */
 export function neededExtent(s) {
@@ -510,6 +517,8 @@ export function toPayload(s) {
         ...(() => { const o = readOpacity(s.opacity); return o !== undefined ? { opacity: o } : {}; })(),
         // §1.10: what this object carries for its placements, flat, in key order.
         ...(() => { const o = writtenObjects(s); return o ? { objects: o } : {}; })(),
+        // §1.19: only while the groups are still true for these lists (groups.ts writeGroups).
+        ...(() => { const g = writeGroups(s); return g ? { groups: g } : {}; })(),
         // Fields this library does not know, written back as they were read
         // (ShardModel.extra). Last, and filtered again, so a known field is always
         // the one this library computed and can never be replaced by a stray copy.
@@ -809,9 +818,14 @@ export function fromPayload(raw, id, fetchedPalette) {
     // at a time when a placement draws from them (parts.ts).
     const objects = readObjects(p.objects);
     const extent = Number.isInteger(p.extent) && p.extent >= MIN_EXTENT && p.extent <= MAX_EXTENT ? p.extent : GRID_HALF;
+    // §1.19 and rule 22: read, never a reason to refuse, and kept as runs: a
+    // shard read to be drawn never expands its groups or hashes its faces.
+    const groupsRead = readPayloadGroups({ groups: p.groups, vertices: p.vertices, faces: p.faces, parts: p.parts });
     return {
         id,
-        name: p.name.slice(0, 64),
+        // §1.1: the first 64 characters, each Unicode code point one character,
+        // so an emoji at the 64th is kept whole rather than cut in half.
+        name: [...p.name].slice(0, 64).join(''),
         unit: p.unit,
         extent: Math.max(extent, neededExtent({ vertices, parts })),
         mode: p.mode,
@@ -831,6 +845,7 @@ export function fromPayload(raw, id, fetchedPalette) {
         ...(opacity !== undefined ? { opacity } : {}),
         ...(objects ? { objects } : {}),
         ...(extra ? { extra } : {}),
+        ...(groupsRead ? { groupsRead } : {}),
         updatedAt: Date.now(),
     };
 }

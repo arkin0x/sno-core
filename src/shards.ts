@@ -15,6 +15,7 @@
  *
  * Pure. The builder store mutates copies of these; the world draws them.
  */
+import { liftGroups, readPayloadGroups, saneStoredGroups, writeGroups, type GroupStamp, type GroupsRead, type ShardGroup } from './groups.js'
 import { applyPose, wrapSpin, type Pose } from './pose.js'
 import { BUILT_IN, colorAt, indexOf, resolvePalette, toBytes, type Palette } from './snoPalette.js'
 
@@ -168,6 +169,27 @@ export interface ShardModel {
    * other setting. A caller that wants the shape alone drops it.
    */
   extra?: Record<string, unknown>
+  /**
+   * The object's groups (DECK-0003 §1.19), expanded, as an editor keeps them:
+   * set through `withGroups` (groups.ts), which also sets `groupsAt`. Read them
+   * with `groupsOf`, which hands back none once the lists have changed since.
+   */
+  groups?: ShardGroup[]
+  /**
+   * What `groups` were last made true for: the lengths of the lists as
+   * written and their topology check. Local only, never on the wire.
+   * `toPayload` writes the groups only while it matches, so a caller that
+   * spreads this model and changes its faces or its lists cannot publish
+   * stale groups with fresh counts.
+   */
+  groupsAt?: GroupStamp
+  /**
+   * A payload's groups as `fromPayload` read them, kept as runs and never
+   * expanded on a draw path; the counts it carried are its stamp. `groupsOf`
+   * expands them for an editor, and `toPayload` writes them back while the
+   * counts still match. `withGroups` replaces them with `groups`.
+   */
+  groupsRead?: GroupsRead
   updatedAt: number
 }
 
@@ -248,6 +270,13 @@ export interface ShardPayload {
   parts?: number[][]
   /** The objects this one carries for its placements, keyed by address (§1.10). Omitted when it carries none. */
   objects?: Record<string, unknown>
+  /**
+   * Named sets of the object's own vertices, faces and placements (§1.19):
+   * the counts `[v, f, p, check]`, then `[name, vertices, faces, parts]` per
+   * group in runs. Read, never a reason to refuse (rule 22). Omitted when the
+   * object has none.
+   */
+  groups?: unknown[]
 }
 
 export const MODES: ShardMode[] = ['solid', 'points', 'lines']
@@ -286,7 +315,7 @@ const NULL_REFUSED = ['ticks', 'palette', 'facecolors', 'up', 'spin', 'refs', 'p
  * SHOULD NOT write it, and carrying it would write it again on every edit.
  */
 export const PAYLOAD_FIELDS = [
-  'v', 'type', 'name', 'unit', 'extent', 'mode', 'vertices', 'ticks', 'colors', 'faces', 'facecolors', 'palette', 'up', 'spin', 'refs', 'parts', 'opacity', 'objects',
+  'v', 'type', 'name', 'unit', 'extent', 'mode', 'vertices', 'ticks', 'colors', 'faces', 'facecolors', 'palette', 'up', 'spin', 'refs', 'parts', 'opacity', 'objects', 'groups',
 ] as const satisfies ReadonlyArray<keyof ShardPayload | 'type'>
 /**
  * Compile-time: every field of ShardPayload is in PAYLOAD_FIELDS. A field added
@@ -326,6 +355,10 @@ const LIFTS: Record<string, (s: ShardModel, value: unknown) => ShardModel> = {
     const o = readObjects(value)
     return o ? { ...s, objects: o } : s
   },
+  // 0.1.35: `groups` (DECK-0003 §1.19), read as fromPayload reads it, against
+  // the stored model's lists; the check is compared when groupsOf or toPayload
+  // first needs them. Groups the model already holds win.
+  groups: liftGroups,
 }
 
 /**
@@ -505,8 +538,10 @@ export function normalizeStored(saved: ShardModel): ShardModel {
   const posed = stored.up === undefined || stored.spin === undefined ? { ...s, up: stored.up ?? false, spin: stored.spin ?? 0 } : s
   const holds = Math.max(LEGACY_MAX_EXTENT, Number.isInteger(posed.extent) ? posed.extent : 0)
   const inTicks = posed.vertices.some((v) => v.t === undefined && v.p.some((c) => Math.abs(c) > holds))
-  if (!inTicks) return posed
-  return { ...posed, vertices: posed.vertices.map((v) => vertexAt(v.p, v.c)) }
+  // §1.19: the groups checked as a stored model's are (groups.ts saneStoredGroups).
+  // Splitting ticks back out moves no index, so it runs on either result.
+  if (!inTicks) return saneStoredGroups(posed)
+  return saneStoredGroups({ ...posed, vertices: posed.vertices.map((v) => vertexAt(v.p, v.c)) })
 }
 
 /** The grid half-width a shard needs to hold every vertex it has. */
@@ -731,6 +766,8 @@ export function toPayload(s: ShardModel): ShardPayload {
     ...((): { opacity?: number } => { const o = readOpacity(s.opacity); return o !== undefined ? { opacity: o } : {} })(),
     // §1.10: what this object carries for its placements, flat, in key order.
     ...((): { objects?: Record<string, unknown> } => { const o = writtenObjects(s); return o ? { objects: o } : {} })(),
+    // §1.19: only while the groups are still true for these lists (groups.ts writeGroups).
+    ...((): { groups?: unknown[] } => { const g = writeGroups(s); return g ? { groups: g } : {} })(),
     // Fields this library does not know, written back as they were read
     // (ShardModel.extra). Last, and filtered again, so a known field is always
     // the one this library computed and can never be replaced by a stray copy.
@@ -970,9 +1007,14 @@ export function fromPayload(raw: unknown, id: string, fetchedPalette?: string | 
   // at a time when a placement draws from them (parts.ts).
   const objects = readObjects(p.objects)
   const extent = Number.isInteger(p.extent) && (p.extent as number) >= MIN_EXTENT && (p.extent as number) <= MAX_EXTENT ? (p.extent as number) : GRID_HALF
+  // §1.19 and rule 22: read, never a reason to refuse, and kept as runs: a
+  // shard read to be drawn never expands its groups or hashes its faces.
+  const groupsRead = readPayloadGroups({ groups: p.groups, vertices: p.vertices, faces: p.faces, parts: p.parts })
   return {
     id,
-    name: p.name.slice(0, 64),
+    // §1.1: the first 64 characters, each Unicode code point one character,
+    // so an emoji at the 64th is kept whole rather than cut in half.
+    name: [...p.name].slice(0, 64).join(''),
     unit: p.unit as number,
     extent: Math.max(extent, neededExtent({ vertices, parts })),
     mode: p.mode as ShardMode,
@@ -992,6 +1034,7 @@ export function fromPayload(raw: unknown, id: string, fetchedPalette?: string | 
     ...(opacity !== undefined ? { opacity } : {}),
     ...(objects ? { objects } : {}),
     ...(extra ? { extra } : {}),
+    ...(groupsRead ? { groupsRead } : {}),
     updatedAt: Date.now(),
   }
 }

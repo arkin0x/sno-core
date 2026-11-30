@@ -15,6 +15,7 @@
  *
  * Pure. The builder store mutates copies of these; the world draws them.
  */
+import { type GroupStamp, type GroupsRead, type ShardGroup } from './groups.js';
 import { type Pose } from './pose.js';
 import { type Palette } from './snoPalette.js';
 export type ShardMode = 'solid' | 'points' | 'lines';
@@ -160,6 +161,27 @@ export interface ShardModel {
      * other setting. A caller that wants the shape alone drops it.
      */
     extra?: Record<string, unknown>;
+    /**
+     * The object's groups (DECK-0003 §1.19), expanded, as an editor keeps them:
+     * set through `withGroups` (groups.ts), which also sets `groupsAt`. Read them
+     * with `groupsOf`, which hands back none once the lists have changed since.
+     */
+    groups?: ShardGroup[];
+    /**
+     * What `groups` were last made true for: the lengths of the lists as
+     * written and their topology check. Local only, never on the wire.
+     * `toPayload` writes the groups only while it matches, so a caller that
+     * spreads this model and changes its faces or its lists cannot publish
+     * stale groups with fresh counts.
+     */
+    groupsAt?: GroupStamp;
+    /**
+     * A payload's groups as `fromPayload` read them, kept as runs and never
+     * expanded on a draw path; the counts it carried are its stamp. `groupsOf`
+     * expands them for an editor, and `toPayload` writes them back while the
+     * counts still match. `withGroups` replaces them with `groups`.
+     */
+    groupsRead?: GroupsRead;
     updatedAt: number;
 }
 /**
@@ -237,6 +259,13 @@ export interface ShardPayload {
     parts?: number[][];
     /** The objects this one carries for its placements, keyed by address (§1.10). Omitted when it carries none. */
     objects?: Record<string, unknown>;
+    /**
+     * Named sets of the object's own vertices, faces and placements (§1.19):
+     * the counts `[v, f, p, check]`, then `[name, vertices, faces, parts]` per
+     * group in runs. Read, never a reason to refuse (rule 22). Omitted when the
+     * object has none.
+     */
+    groups?: unknown[];
 }
 export declare const MODES: ShardMode[];
 /**
@@ -259,7 +288,7 @@ export declare function blankName(name: string): boolean;
  * `type` is known so that it is dropped rather than carried: a publisher
  * SHOULD NOT write it, and carrying it would write it again on every edit.
  */
-export declare const PAYLOAD_FIELDS: readonly ["v", "type", "name", "unit", "extent", "mode", "vertices", "ticks", "colors", "faces", "facecolors", "palette", "up", "spin", "refs", "parts", "opacity", "objects"];
+export declare const PAYLOAD_FIELDS: readonly ["v", "type", "name", "unit", "extent", "mode", "vertices", "ticks", "colors", "faces", "facecolors", "palette", "up", "spin", "refs", "parts", "opacity", "objects", "groups"];
 /**
  * `s` with every field in `extra` that this version knows taken out of it:
  * lifted onto the model where there is a lift for it, dropped otherwise

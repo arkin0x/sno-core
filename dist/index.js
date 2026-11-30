@@ -15,6 +15,7 @@ export * from './feed.js';
 export * from './fingerprint.js';
 export * from './glow.js';
 export * from './gltf.js';
+export * from './groups.js';
 // Named rather than starred: hsv.ts and snoPalette.ts each define `Rgb`, the
 // same three numbers, and neither should have to import the other to say so.
 // The format's own is the one this barrel carries.

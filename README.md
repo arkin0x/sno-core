@@ -131,6 +131,44 @@ while any fetched placement is left, since what a fetched object places is
 looked up in the table too. `toPayload` writes the table flat, keys in code
 point order, and omits it when empty.
 
+**Groups.** `groups` (DECK-0003 §1.19) names sets of an object's own vertices,
+faces and placements, for an editor to hand its author a piece of a big object
+as one thing. A group is never drawn, so a client that only draws never needs
+to look at it. Since 0.1.35:
+
+- `fromPayload` reads the field lazily into `ShardModel.groupsRead`: it checks
+  the counts' lengths and each group's shape, and keeps each list as runs. It
+  never expands a list and never hashes the faces for the topology check, so
+  drawing an object costs nothing for its groups beyond parsing. The read is
+  forgiving, as the spec says. A malformed group is dropped whole. Counts that
+  do not match mean no groups at all. Reading stops at the group whose members,
+  counted from the runs, pass 16 x (v + f + p).
+- `groupsOf(model)` is what an editor calls when it opens an object: the groups
+  expanded, `{ id, name, vertices, faces, parts, rest? }`, oldest first. The
+  `id` is local, made when the group is read, and never written. It checks the
+  topology first, and hands back none when the lists have changed since the
+  groups were last made true. `groupName(name)` is how a name is shown: 64 code
+  points, controls as spaces, bidi overrides and isolates left out, lone
+  surrogates as U+FFFD. The model keeps the name as read.
+- `withGroups(model, groups)` stores an editor's groups and **stamps** them
+  (`ShardModel.groupsAt`, local only) with the lengths and the topology check
+  they were made true for. `toPayload` writes groups only while the stamp, or
+  the counts a read payload carried, still matches what it writes. So code that
+  spreads a grouped model and changes its faces or its lists (a weld, a
+  subdivision, a shard optimizer) cannot publish stale groups with fresh counts.
+  Moving and painting keep them, since the check reads no position and no
+  colour. Call `withGroups` after every edit that remaps groups.
+- `toPayload` writes the counts afresh as exactly four elements, each list in
+  canonical runs (`[5, 6, 7]` as `[5, -2]`), and each group's elements after the
+  fourth as they were read. A name is written as kept unless the writing rule
+  forbids it, and then as a reader shows it (`"Group"` when that is blank).
+- `normalizeStored` drops malformed groups and out-of-range indices from a
+  stored model. It stamps the groups of a model stored before 0.1.35, whose
+  editor kept them true. It leaves a stale stamp stale.
+- `readGroups(payload)`, `groupCheck`, `groupCounts`, `packIndexRuns` and
+  `unpackIndexRuns` are the wire forms, run against every vector of
+  `sno-reference.py`.
+
 ## What is in it
 
 | Module | What it is |
@@ -143,6 +181,7 @@ point order, and omits it when empty.
 | `winding` | Setting a face's front, which readers obey (DECK-0003 §1.4): FLIP FACE, FLIP SURFACE, AUTO, and new faces wound as they are made |
 | `outline` | The edges of a set of faces |
 | `fingerprint` | An object's shape as canonical text, one letter-only token per triangle, for a similarity fingerprint such as Fanfares' `X` tag: the same under vertex and face order, winding, translation and recoloring, different under rotation, scale and mirroring |
+| `groups` | Groups (DECK-0003 §1.19): an editor's named sets of an object's own vertices, faces and placements. Read lazily as runs, expanded for an editor (`groupsOf`), stamped when made true (`withGroups`), and written only while the stamp matches the lists |
 | `parts` | One object placing others (DECK-0003 §1.10): resolving placements through a client's fetch, with the depth, loop and placeholder rules, and where each one stands |
 | `anim` | Motion (DECK-0003 §1.14): reading `anim` as a reader must, the phase at a Unix time, each motion's pose, the composed matrix, and the canonical writer |
 | `animEdit` | A motion editor's rules, in ticks and the §2 frame: presets, speed in cycles a minute, the flicker warning, edits that only ever hold what a writer may write |
