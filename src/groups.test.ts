@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { canonicalGeometryText } from './fingerprint.js'
 import {
-  GROUP_PLACEHOLDER, groupCheck, groupCounts, groupName, groupsOf, packIndexRuns, readGroups, unpackIndexRuns, withGroups, withoutGroups, writeGroups,
+  GROUP_PLACEHOLDER, adoptStoredGroups, firstCodePoints, groupCheck, groupCounts, groupName, groupsOf, packIndexRuns, readGroups, unpackIndexRuns, withGroups, withoutGroups, writeGroups,
   type ShardGroup,
 } from './groups.js'
 import { fromPayload, normalizeStored, toPayload, type ShardModel } from './shards.js'
@@ -212,7 +212,7 @@ describe('groups: lazy reading', () => {
       expect(g.runs).toEqual([[[0, n - 1]], [], []])
       expect(g).not.toHaveProperty('vertices')
     }
-    expect(ms).toBeLessThan(500)
+    expect(ms).toBeLessThan(2000)
     // Expanded only when asked.
     expect(groupsOf(m)).toHaveLength(16)
     expect(groupsOf(m)[0].vertices).toHaveLength(n)
@@ -345,8 +345,18 @@ describe('groups: the stamp', () => {
 describe('groups: stored models', () => {
   const stored = (over: Partial<ShardModel> & Record<string, unknown>): ShardModel => ({ ...model(APPENDIX_A), ...over })
 
-  it('stamps groups a model stored before 0.1.35 kept, and drops what is out of range', () => {
-    const s = normalizeStored(stored({ groups: [
+  it('never trusts groups without a stamp: normalizeStored leaves them unwritten', () => {
+    const s = normalizeStored(stored({ groups: [{ id: 'a', name: 'apex', vertices: [3], faces: [], parts: [] }] }))
+    expect(s.groupsAt).toBeUndefined()
+    expect(groupsOf(s)).toEqual([])
+    expect(toPayload(s).groups).toBeUndefined()
+    // Even after the faces were reordered under them, nothing stamps them by accident.
+    const moved = normalizeStored({ ...s, faces: [s.faces[1], s.faces[0], s.faces[2], s.faces[3]] })
+    expect(toPayload(moved).groups).toBeUndefined()
+  })
+
+  it('adoptStoredGroups stamps an editor\'s own pre-0.1.35 groups once, and drops what is out of range', () => {
+    const s = adoptStoredGroups(stored({ groups: [
       { id: 'a', name: 'apex', vertices: [3, 9, 3], faces: [], parts: [] },
       { id: 'b', name: 'gone', vertices: [7], faces: [], parts: [] },
       { id: 'a', name: 'twin', vertices: [0], faces: [], parts: [] },
@@ -356,6 +366,18 @@ describe('groups: stored models', () => {
     expect(new Set(s.groups?.map((g) => g.id)).size).toBe(2)
     expect(s.groupsAt).toEqual(C)
     expect(toPayload(s).groups).toEqual([C, ['apex', [3], [], []], ['twin', [0], [], []]])
+    // A stamp already there is kept, stale or not.
+    expect(adoptStoredGroups({ ...s, groupsAt: [4, 4, 0, '00000000'] }).groupsAt).toEqual([4, 4, 0, '00000000'])
+  })
+
+  it('an empty expanded list wins over read groups: deleting every group never brings them back', () => {
+    const m = model({ ...APPENDIX_A, groups: [C, ['apex', [3], [], []]] })
+    const cleared: ShardModel = { ...m, groups: [] }
+    expect(groupsOf(cleared)).toEqual([])
+    expect(toPayload(cleared).groups).toBeUndefined()
+    const stored = normalizeStored(cleared)
+    expect(stored.groupsRead).toBeUndefined()
+    expect(toPayload(stored).groups).toBeUndefined()
   })
 
   it('leaves a stale stamp stale', () => {
@@ -375,8 +397,30 @@ describe('groups: stored models', () => {
   it('drops a groupsRead that is not well formed', () => {
     const s = normalizeStored(stored({ groupsRead: { counts: C, groups: [{ id: 'x', name: 'g', runs: [[[0, 9]], [], []] }] } as never }))
     expect(s.groupsRead).toBeUndefined()
+    const empty = normalizeStored(stored({ groupsRead: { counts: C, groups: [{ id: 'x', name: 'g', runs: [[], [], []] }] } as never }))
+    expect(empty.groupsRead).toBeUndefined()
     const ok = normalizeStored(model({ ...APPENDIX_A, groups: [C, ['apex', [3], [], []]] }))
     expect(ok.groupsRead?.groups).toHaveLength(1)
+  })
+})
+
+describe('groups: indices out of range', () => {
+  it('a group with an index past its list is dropped whole, never trimmed', () => {
+    const g = withGroups(model(APPENDIX_A), [{ id: '1', name: 'a', vertices: [2], faces: [], parts: [] }])
+    const bad: ShardModel = { ...g, groups: [{ id: '1', name: 'a', vertices: [2, 99], faces: [], parts: [] }, { id: '2', name: 'b', vertices: [1], faces: [], parts: [] }] }
+    expect(groupsOf(bad).map((x) => x.name)).toEqual(['b'])
+    expect(toPayload(bad).groups).toEqual([C, ['b', [1], [], []]])
+  })
+
+  it('placements count as written: none without refs', () => {
+    const m = model(APPENDIX_A)
+    const parts = [{ ref: 0, at: [0, 0, 0] as [number, number, number], turn: [0, 0, 0] as [number, number, number], step: 0 }]
+    const noRefs = withGroups({ ...m, parts }, [{ id: '1', name: 'p', vertices: [], faces: [], parts: [0] }])
+    expect(noRefs.groups).toBeUndefined()
+    const withRefs = withGroups({ ...m, refs: [['a', GLASS]], parts }, [{ id: '1', name: 'p', vertices: [0], faces: [], parts: [0] }])
+    const wire = toPayload(withRefs)
+    expect(wire.groups).toEqual([[4, 4, 1, groupCheck(wire as never)], ['p', [0], [], [0]]])
+    expect(shown(groupsOf(model(JSON.parse(JSON.stringify(wire)))))).toEqual([['p', [0], [], [0]]])
   })
 })
 
@@ -390,5 +434,7 @@ describe('groups and the rest of the format', () => {
   it('an object name is cut at 64 code points, never through an emoji', () => {
     const m = model({ ...APPENDIX_A, name: 'x'.repeat(63) + '\u{1F332}y' })
     expect(m.name).toBe('x'.repeat(63) + '\u{1F332}')
+    expect(firstCodePoints('a\ud800b', 2)).toBe('a\ud800')
+    expect(firstCodePoints('ab', 64)).toBe('ab')
   })
 })

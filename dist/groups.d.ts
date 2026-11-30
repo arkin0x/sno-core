@@ -42,6 +42,11 @@ export declare const GROUP_MEMBER_FACTOR = 16;
 /** What a writer calls a group whose name is blank, or would be once cleaned (§1.19 **Names**). */
 export declare const GROUP_PLACEHOLDER = "Group";
 /**
+ * The first `n` code points of `s`, walking only as far as it needs to, so a
+ * name of any length costs no more than its first `n` characters.
+ */
+export declare function firstCodePoints(s: string, n: number): string;
+/**
  * §1.19: the topology check, from faces as written and each placement's
  * `refs` index. The first 8 lowercase hex digits of SHA-256 over the UTF-8 of
  * the compact JSON `[faces, refs]`, serialised afresh from the values (JSON
@@ -142,12 +147,23 @@ export declare function withGroups<T extends ShardModel>(s: T, groups: readonly 
 /**
  * A stored model's groups made sane (normalizeStored), as ONOSENDAI's
  * `saneGroups` did for its own: malformed groups and out-of-range indices
- * dropped, then groups left empty. A model stored before 0.1.35 has groups
- * and no stamp; its editor kept them true through every edit, so they are
- * stamped now. A model whose stamp no longer matches keeps it, and its
- * groups stay unwritten. A `groupsRead` that is not well formed is dropped.
+ * dropped, then groups left empty. The stamp is never made or refreshed
+ * here: groups without one stay unwritten until an editor that knows them
+ * true says so (`withGroups`, or `adoptStoredGroups` once for its own models
+ * stored before 0.1.35). An expanded list, even an empty one, wins over
+ * `groupsRead`, which is dropped beside it, and dropped too when it is not
+ * well formed.
  */
 export declare function saneStoredGroups<T extends ShardModel>(s: T): T;
+/**
+ * For an editor loading its own models stored before 0.1.35, which kept
+ * expanded groups true through every edit but had no stamp: those groups,
+ * made sane and stamped as true for the lists now. Call it once, on models
+ * that editor itself stored, never on a model from anywhere else; a model
+ * that already has a stamp keeps it, stale or not. Everything else gets its
+ * stamp only from `withGroups`.
+ */
+export declare function adoptStoredGroups<T extends ShardModel>(s: T): T;
 /**
  * The `groups` field `toPayload` writes for `s`, or undefined for none.
  *

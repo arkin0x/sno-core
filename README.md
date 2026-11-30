@@ -163,8 +163,12 @@ to look at it. Since 0.1.35:
   fourth as they were read. A name is written as kept unless the writing rule
   forbids it, and then as a reader shows it (`"Group"` when that is blank).
 - `normalizeStored` drops malformed groups and out-of-range indices from a
-  stored model. It stamps the groups of a model stored before 0.1.35, whose
-  editor kept them true. It leaves a stale stamp stale.
+  stored model, and never makes or refreshes a stamp, so groups without one
+  stay unwritten. An editor loading its own models stored before 0.1.35, whose
+  groups it kept true but never stamped, calls `adoptStoredGroups` on them
+  once. An empty `groups` list wins over read groups, so deleting every group
+  never brings the read ones back. A group with an index past its list is
+  dropped whole on read and on write, never trimmed.
 - `readGroups(payload)`, `groupCheck`, `groupCounts`, `packIndexRuns` and
   `unpackIndexRuns` are the wire forms, run against every vector of
   `sno-reference.py`.

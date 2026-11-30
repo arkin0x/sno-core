@@ -102,6 +102,20 @@ function freshId(): string {
   return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
 }
 
+/**
+ * The first `n` code points of `s`, walking only as far as it needs to, so a
+ * name of any length costs no more than its first `n` characters.
+ */
+export function firstCodePoints(s: string, n: number): string {
+  let i = 0
+  for (let k = 0; k < n && i < s.length; k++) {
+    const c = s.charCodeAt(i)
+    const d = i + 1 < s.length ? s.charCodeAt(i + 1) : 0
+    i += c >= 0xd800 && c <= 0xdbff && d >= 0xdc00 && d <= 0xdfff ? 2 : 1
+  }
+  return i >= s.length ? s : s.slice(0, i)
+}
+
 /** A JSON integer, as every integer in the format is read (`-0` is the index 0, never a run). */
 const isInt = (x: unknown): x is number => Number.isInteger(x)
 
@@ -263,12 +277,12 @@ export function cleanIndices(list: unknown, length: number): number[] {
  * (`GROUP_PLACEHOLDER`). Only for showing: the model keeps the name as read.
  */
 export function groupName(name: string): string {
-  return [...name].slice(0, MAX_GROUP_NAME).join('').replace(CONTROL, ' ').replace(BIDI, '').replace(LONE_SURROGATE, '\ufffd')
+  return firstCodePoints(name, MAX_GROUP_NAME).replace(CONTROL, ' ').replace(BIDI, '').replace(LONE_SURROGATE, '\ufffd')
 }
 
 /** Whether a writer may write `name` as it is (§1.19): 1 to 64 code points, not blank, no control, override, isolate or lone surrogate. */
 export function writableGroupName(name: string): boolean {
-  if (BLANK.test(name) || [...name].length > MAX_GROUP_NAME) return false
+  if (BLANK.test(name) || firstCodePoints(name, MAX_GROUP_NAME + 1) !== firstCodePoints(name, MAX_GROUP_NAME)) return false
   return !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(name) && !/[\ud800-\udfff]/u.test(name)
 }
 
@@ -349,6 +363,17 @@ export function readGroups(payload: { groups?: unknown; vertices: unknown[]; fac
 
 const NONE: ShardGroup[] = []
 
+/** Whether every index of `g` is a whole number below its list's written length (`counts`). */
+function inRange(g: ShardGroup, counts: GroupStamp): boolean {
+  const ok = (list: unknown, length: number): boolean => Array.isArray(list) && list.every((i) => isInt(i) && i >= 0 && i < length)
+  return ok(g.vertices, counts[0]) && ok(g.faces, counts[1]) && ok(g.parts, counts[2])
+}
+
+/** The groups of `s` that are wholly in range: the same array when all are. A group with an index past its list is dropped whole, never trimmed. */
+function wholeGroups(groups: ShardGroup[], counts: GroupStamp): ShardGroup[] {
+  return groups.every((g) => inRange(g, counts)) ? groups : groups.filter((g) => inRange(g, counts))
+}
+
 /**
  * The groups of `s`, expanded, oldest first, for an editor: an empty list
  * when it has none, or when the lists have changed since its groups were
@@ -358,7 +383,13 @@ const NONE: ShardGroup[] = []
  */
 export function groupsOf(s: ShardModel | null | undefined): ShardGroup[] {
   if (!s) return NONE
-  if (Array.isArray(s.groups) && s.groups.length) return sameStamp(s.groupsAt, groupCounts(s)) ? s.groups : NONE
+  // An expanded list, even an empty one, is the editor's word and wins over
+  // what was read: an author who deleted every group gets none back.
+  if (s.groups !== undefined) {
+    if (!Array.isArray(s.groups) || !s.groups.length) return NONE
+    const counts = groupCounts(s)
+    return sameStamp(s.groupsAt, counts) ? wholeGroups(s.groups, counts) : NONE
+  }
   if (s.groupsRead && s.groupsRead.groups.length) return sameStamp(s.groupsRead.counts, groupCounts(s)) ? expandRead(s.groupsRead) : NONE
   return NONE
 }
@@ -372,7 +403,7 @@ function saneGroup(g: unknown, s: ShardModel, id: string): ShardGroup | null {
     name: typeof raw.name === 'string' ? raw.name : GROUP_PLACEHOLDER,
     vertices: cleanIndices(raw.vertices, s.vertices.length),
     faces: cleanIndices(raw.faces, s.faces.length),
-    parts: cleanIndices(raw.parts, s.parts?.length ?? 0),
+    parts: cleanIndices(raw.parts, writtenParts(s).length),
   }
   if (!group.vertices.length && !group.faces.length && !group.parts.length) return null
   const rest = copyRest(raw.rest)
@@ -417,14 +448,16 @@ export function withGroups<T extends ShardModel>(s: T, groups: readonly ShardGro
 /**
  * A stored model's groups made sane (normalizeStored), as ONOSENDAI's
  * `saneGroups` did for its own: malformed groups and out-of-range indices
- * dropped, then groups left empty. A model stored before 0.1.35 has groups
- * and no stamp; its editor kept them true through every edit, so they are
- * stamped now. A model whose stamp no longer matches keeps it, and its
- * groups stay unwritten. A `groupsRead` that is not well formed is dropped.
+ * dropped, then groups left empty. The stamp is never made or refreshed
+ * here: groups without one stay unwritten until an editor that knows them
+ * true says so (`withGroups`, or `adoptStoredGroups` once for its own models
+ * stored before 0.1.35). An expanded list, even an empty one, wins over
+ * `groupsRead`, which is dropped beside it, and dropped too when it is not
+ * well formed.
  */
 export function saneStoredGroups<T extends ShardModel>(s: T): T {
   let out = s
-  if (out.groupsRead !== undefined && !wellFormedRead(out.groupsRead)) {
+  if (out.groupsRead !== undefined && (out.groups !== undefined || !wellFormedRead(out.groupsRead))) {
     const { groupsRead: _r, ...bare } = out
     out = bare as T
   }
@@ -434,7 +467,21 @@ export function saneStoredGroups<T extends ShardModel>(s: T): T {
     const { groups: _g, groupsAt: _a, ...bare } = out
     return bare as T
   }
-  return { ...out, groups: list, groupsAt: out.groupsAt === undefined ? groupCounts(out) : out.groupsAt }
+  return { ...out, groups: list }
+}
+
+/**
+ * For an editor loading its own models stored before 0.1.35, which kept
+ * expanded groups true through every edit but had no stamp: those groups,
+ * made sane and stamped as true for the lists now. Call it once, on models
+ * that editor itself stored, never on a model from anywhere else; a model
+ * that already has a stamp keeps it, stale or not. Everything else gets its
+ * stamp only from `withGroups`.
+ */
+export function adoptStoredGroups<T extends ShardModel>(s: T): T {
+  const sane = saneStoredGroups(s)
+  if (sane.groups === undefined || sane.groupsAt !== undefined) return sane
+  return { ...sane, groupsAt: groupCounts(sane) }
 }
 
 /** Whether a stored `groupsRead` has the shape `readGroupRuns` makes. */
@@ -444,6 +491,7 @@ function wellFormedRead(r: unknown): r is GroupsRead {
   if (!Array.isArray(counts) || counts.length !== 4 || !counts.slice(0, 3).every((n) => isInt(n) && n >= 0) || typeof counts[3] !== 'string') return false
   if (!Array.isArray(groups)) return false
   return groups.every((g) => g && typeof g === 'object' && typeof g.id === 'string' && typeof g.name === 'string' && Array.isArray(g.runs) && g.runs.length === 3
+    && g.runs.some((runs) => Array.isArray(runs) && runs.length > 0)
     && g.runs.every((runs, k) => Array.isArray(runs) && runs.every((run, j) => Array.isArray(run) && run.length === 2 && isInt(run[0]) && isInt(run[1])
       && run[0] >= 0 && run[0] <= run[1] && run[1] < (counts[k] as number) && (j === 0 || run[0] > runs[j - 1][1] + 1))))
 }
@@ -461,15 +509,17 @@ function wellFormedRead(r: unknown): r is GroupsRead {
  * whose members would pass 16 × (v + f + p), which a reader would ignore.
  */
 export function writeGroups(s: ShardModel): unknown[] | undefined {
-  const expanded = Array.isArray(s.groups) && s.groups.length > 0
-  if (!expanded && !(s.groupsRead && s.groupsRead.groups.length)) return undefined
+  // An expanded list, even an empty one, wins over what was read (groupsOf).
+  const expanded = s.groups !== undefined
+  if (expanded ? !Array.isArray(s.groups) || !s.groups.length : !(s.groupsRead && s.groupsRead.groups.length)) return undefined
   const counts = groupCounts(s)
   const out: unknown[] = []
   const cap = GROUP_MEMBER_FACTOR * (counts[0] + counts[1] + counts[2])
   let total = 0
   if (expanded) {
     if (!sameStamp(s.groupsAt, counts)) return undefined
-    for (const g of s.groups as ShardGroup[]) {
+    for (const g of wholeGroups(s.groups as ShardGroup[], counts)) {
+      // In range (wholeGroups); only order and repeats are tidied here.
       const lists = [cleanIndices(g.vertices, counts[0]), cleanIndices(g.faces, counts[1]), cleanIndices(g.parts, counts[2])]
       const n = lists[0].length + lists[1].length + lists[2].length
       if (!n) continue
@@ -480,7 +530,9 @@ export function writeGroups(s: ShardModel): unknown[] | undefined {
     const read = s.groupsRead as GroupsRead
     if (!sameStamp(read.counts, counts)) return undefined
     for (const g of read.groups) {
-      if ((total += runMembers(g.runs[0]) + runMembers(g.runs[1]) + runMembers(g.runs[2])) > cap) break
+      const n = runMembers(g.runs[0]) + runMembers(g.runs[1]) + runMembers(g.runs[2])
+      if (!n) continue
+      if ((total += n) > cap) break
       out.push([writtenGroupName(g.name), ...g.runs.map(runsToWire), ...(copyRest(g.rest) ?? [])])
     }
   }

@@ -33,13 +33,15 @@ written.
   overrides and isolates left out, lone surrogates as U+FFFD, `"Group"` for a
   blank one.
 - **Stored models.** `normalizeStored` drops malformed groups and out-of-range
-  indices, and stamps the groups of a model stored before 0.1.35. A stale
-  stamp stays stale. `groups` an older version carried in `extra` are lifted.
+  indices and never makes a stamp. `adoptStoredGroups` is the explicit,
+  one-time stamp for an editor's own models stored before 0.1.35. An empty
+  `groups` list wins over read groups. `groups` an older version carried in
+  `extra` are lifted.
 - **Names by code points.** `fromPayload` cuts an object's `name` at 64 code
   points rather than 64 UTF-16 units, so an emoji at the 64th character is
   kept whole (§1.1 now defines a character as a code point). So do
   `baseName` and `meshToShard` when they cut an imported name.
-- **Exports.** `groupsOf`, `withGroups`, `withoutGroups`, `readGroups`,
+- **Exports.** `groupsOf`, `withGroups`, `withoutGroups`, `adoptStoredGroups`, `firstCodePoints`, `readGroups`,
   `writeGroups`, `groupCheck`, `groupCounts`, `groupName`, `packIndexRuns`,
   `unpackIndexRuns` and the types `ShardGroup`, `GroupStamp`, `GroupsRead`.
 - **Tests.** Every read case and topology check of `decks/sno-reference.py`

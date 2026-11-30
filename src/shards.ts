@@ -15,7 +15,7 @@
  *
  * Pure. The builder store mutates copies of these; the world draws them.
  */
-import { liftGroups, readPayloadGroups, saneStoredGroups, writeGroups, type GroupStamp, type GroupsRead, type ShardGroup } from './groups.js'
+import { firstCodePoints, liftGroups, readPayloadGroups, saneStoredGroups, writeGroups, type GroupStamp, type GroupsRead, type ShardGroup } from './groups.js'
 import { applyPose, wrapSpin, type Pose } from './pose.js'
 import { BUILT_IN, colorAt, indexOf, resolvePalette, toBytes, type Palette } from './snoPalette.js'
 
@@ -1014,7 +1014,7 @@ export function fromPayload(raw: unknown, id: string, fetchedPalette?: string | 
     id,
     // §1.1: the first 64 characters, each Unicode code point one character,
     // so an emoji at the 64th is kept whole rather than cut in half.
-    name: [...p.name].slice(0, 64).join(''),
+    name: firstCodePoints(p.name, 64),
     unit: p.unit as number,
     extent: Math.max(extent, neededExtent({ vertices, parts })),
     mode: p.mode as ShardMode,
