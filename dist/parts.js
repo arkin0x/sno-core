@@ -78,6 +78,27 @@ export class Fetched {
         this.pubkey = pubkey;
     }
 }
+/**
+ * What a fetch hands back for an object it found but cannot open: an event
+ * whose payload is encrypted (a hidden object, §3.4, sealed with a key this
+ * reader does not hold, or an object for sale whose key it has not bought),
+ * with whatever the event shows in the clear. The placement is a placeholder,
+ * missing 'locked', carrying this, so a client can draw a stand-in that says
+ * something is there. A reader MUST NOT draw a hidden object's public preview
+ * as the object (§1.10, Reading a sealed part): `preview` is for the client's
+ * own stand-in (a picture, a caption), never geometry this package draws.
+ *
+ * When the client can open it after all (the key turns up), it answers the
+ * fetch with the payload instead, and the part is drawn like any other. A
+ * Locked inside a Fetched is read the same. Recognised by `instanceof`, as
+ * Fetched is: a bundle must hold one copy of this package.
+ */
+export class Locked {
+    preview;
+    constructor(preview) {
+        this.preview = preview;
+    }
+}
 /** One string per placed object, whatever relay hint came with it: for caching and for finding loops. */
 export function refKey(ref) {
     return `${ref[0]}:${ref[1]}`;
@@ -234,6 +255,10 @@ export async function resolveParts(model, fetch, options) {
             if (!mayRead(charged))
                 return 'objects';
             got = fetch(ref).then((answer) => {
+                if (answer instanceof Locked)
+                    return { locked: answer };
+                if (answer instanceof Fetched && answer.payload instanceof Locked)
+                    return { locked: answer.payload };
                 const payload = answer instanceof Fetched ? answer.payload : answer;
                 const m = payload == null ? null : read(payload, key);
                 if (!m)
@@ -440,6 +465,8 @@ export async function resolveParts(model, fetch, options) {
                 const answer = await loading;
                 if (typeof answer === 'string')
                     return { part, ref, model: null, missing: answer, children: [] };
+                if ('locked' in answer)
+                    return { part, ref, model: null, missing: 'locked', locked: answer.locked, children: [] };
                 got = answer.model;
                 table = answer.table;
             }
@@ -715,6 +742,17 @@ export function removeParts(s, indices) {
     return out;
 }
 /**
+ * Where a placement stands in its parent's frame (column-major 4x4): a placed
+ * object by its own unit and the step (partMatrix); a placeholder as a cube
+ * one of the parent's units on a side, the step ignored. A step is checked
+ * only for being an integer on the wire, and a placeholder is often one for
+ * exactly that reason ('scale'), so a stranger's step of 5000 must not turn
+ * the cube, and every box framed round it, into infinity.
+ */
+export function placementMatrix(p, parentUnit) {
+    return p.model ? partMatrix(p.part, parentUnit, p.model.unit) : partMatrix({ ...p.part, step: 0 }, parentUnit, parentUnit);
+}
+/**
  * What the object occupies once its parts are placed: its own vertices, each
  * placed object's bounds carried through its placement, and a placeholder's
  * unit cube, centred on where it stands. What a preview frames and what a
@@ -733,7 +771,7 @@ export function placedBounds(s, placed) {
         const inner = p.model ? placedBounds(p.model, p.children) : { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] };
         if (!inner)
             continue;
-        const m = partMatrix(p.part, s.unit, p.model ? p.model.unit : s.unit);
+        const m = placementMatrix(p, s.unit);
         for (const x of [inner.min[0], inner.max[0]])
             for (const y of [inner.min[1], inner.max[1]])
                 for (const z of [inner.min[2], inner.max[2]]) {

@@ -138,6 +138,28 @@ returns in a `Fetched`, else none), and fetches only what neither holds. It
 draws at most `MAX_PLACED` (20,000) placements per call; the rest are
 placeholders (`missing: 'budget'`). A client that spends one share on its own objects and another on strangers' passes `budgetFor(author, parent)`, which must be sticky (under a placement on the strangers' share, every placement and read stays on it) and picks the budget each placement is charged to from the author of the object it places and the budget its parent was charged to; a level cut short has one placeholder per budget it ran out of. It is asked once per author and parent budget for the whole resolve, so its budgets should be a small fixed set (one per share); however many it names, one resolve draws at most `MAX_NODES` (40,000) placements, and its placeholders for spent budgets are counted apart (`MAX_NODES` more, then one per object drawn), so one share's cuts never stop another share's placements. Each distinct object read (fetched, or parsed from a table) is charged to its placement's budget: to the budget's own `models: { left }` when it has one (shared as the budget is), else to `MAX_MODELS` (1,000) of the resolve's own for that budget, and to the resolve's `models` (2 x `MAX_MODELS` when left out, enough for two shares; a backstop, so pass one at least the sum of your shares' reads); past either, a placement of an object not yet read is a placeholder (`missing: 'objects'`), and nothing more is fetched. So a stranger's objects spend the strangers' reads, never yours.
 
+**Locked parts.** A fetch that finds an object it cannot open (a hidden object
+sealed with a key it does not hold, or an object for sale whose key it has not
+bought) answers `new Locked(preview)`. The placement is a placeholder,
+`missing: 'locked'`, carrying that `Locked`, so a client can draw a stand-in
+for something that exists rather than something gone. The preview is the
+client's own (a picture, a caption), never geometry: a reader must not draw a
+hidden object's public preview as the object. When the key turns up, the fetch
+answers with the payload instead and the part draws like any other.
+
+**One scene.** `assembleScene(model, placed)` turns the root and what
+`resolveParts` placed into one flat list a renderer walks: the root first, then
+each placement depth first, each node with its `parent`, its `path` (which
+placement it is at each level: a stable key), its `local` matrix
+(partMatrix: apply it inside the parent's own motion, since a parent's motion
+carries its parts) and its `matrix` in the root's frame at rest; a placeholder
+is a node too, a cube one of its parent's units on a side (its step ignored:
+`placementMatrix`). With it come the counts a viewer shows (vertices and faces
+drawn, once per placement; placements, drawn, placeholders, locked, and those
+cut by a budget) and the bounds a camera frames. `resolveScene(model, fetch, options)` does both, and asks
+nothing for an object that places nothing. Matrices are column-major (three.js
+`Matrix4.fromArray`), in the frame `flatten` gives vertices in.
+
 Writers: `carryObject` adds one, flattened into the one table with only the
 writer's own keys; `carryAll` carries what a lookup chooses at any depth,
 walking an address again when it is met nearer the top (and, with `prune`,
@@ -159,7 +181,8 @@ point order, and omits it when empty.
 | `winding` | Setting a face's front, which readers obey (DECK-0003 §1.4): FLIP FACE, FLIP SURFACE, AUTO, and new faces wound as they are made |
 | `outline` | The edges of a set of faces |
 | `fingerprint` | An object's shape as canonical text, one letter-only token per triangle, for a similarity fingerprint such as Fanfares' `X` tag: the same under vertex and face order, winding, translation and recoloring, different under rotation, scale and mirroring |
-| `parts` | One object placing others (DECK-0003 §1.10): resolving placements through a client's fetch, with the depth, loop and placeholder rules, and where each one stands |
+| `parts` | One object placing others (DECK-0003 §1.10): resolving placements through a client's fetch, with the depth, loop and placeholder rules (a part found but not opened is `locked`), and where each one stands |
+| `scene` | An object and everything it places as one flat scene a renderer walks: each node's place in its parent and in the root, the counts a viewer shows, and the bounds a camera frames |
 | `anim` | Motion (DECK-0003 §1.14): reading `anim` as a reader must, the phase at a Unix time, each motion's pose (a facing path's turn included), the composed matrix, and the canonical writer |
 | `animEdit` | A motion editor's rules, in ticks and the §2 frame: presets, speed in cycles a minute, the flicker warning, edits that only ever hold what a writer may write |
 | `animClock` | The reader's clock (§1.14): when to correct the device clock, and the catch-up ease when the correction changes |
