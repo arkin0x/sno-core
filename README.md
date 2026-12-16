@@ -112,6 +112,8 @@ into the pose (`full` and `r`) and `composeRender` applies it. A `face` entry
 anywhere else is ignored, and counts as one of the four. `writeEntries` and
 `withAnim` write it back after its path, and `animEdit` has the editor's
 ALIGN TO PATH and UPRIGHT (`toggleAlign`, `toggleUpright`, `roomFor`). An
+editor that counts entries (for "up to four", or for entries it cannot read)
+counts with `entryCount` or `roomFor`, since a facing path is two entries. An
 object without the entry plays exactly as before. A walker client should
 treat a facing path as a motion that turns.
 

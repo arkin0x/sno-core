@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  composeRender, entryCount, MAX_MOTIONS, motionPose, newPose, PATH_TURN_SECONDS, phaseAt, readAnim, readMotion, readPathFace, withAnim, writeEntries,
+  animOf, composeRender, entryCount, MAX_MOTIONS, motionPose, newPose, PATH_TURN_SECONDS, phaseAt, readAnim, readMotion, readPathFace, withAnim, writeEntries,
   type Motion, type MotionPose,
 } from './anim.js'
 import { addPreset, fullNote, LIMITS, listOf, moveMotion, rawOf, removeMotion, roomFor, setFace, setPoint, reverse, toggleAlign, toggleUpright } from './animEdit.js'
@@ -216,6 +216,13 @@ describe('a leg straight up or down, and rests', () => {
     near(facing([lift, ['face', 'upright']], 0.25).front, [0, 0, -1])
   })
 
+  it('a path of rests alone has no heading, so its face entry turns nothing', () => {
+    const still = ['path', 1, 10, 0, [0, 0, 0, 1], [0, 0, 0, 1]]
+    for (const mode of ['path', 'upright'] as const) {
+      expect(motionPose(readAnim([still, ['face', mode]])[0], 0.3, newPose()).full).toBeFalsy()
+    }
+  })
+
   it('a rest keeps the heading it arrived with', () => {
     const rest = ['path', 1, 30, 0, [1200, 0, 0, 1], [1200, 0, 0, 1], [0, 0, 0, 1]]
     near(facing([rest, ['face', 'path']], 0.5).front, [1, 0, 0])
@@ -314,6 +321,11 @@ describe('writing the entry', () => {
     const { shard } = withAnim(s, [['face', 'path'], ['path', 2, 120, 0, [1200, 0, 0, 2], [0, 0, 0, 2]], ['face', 'path']])
     expect(shard.extra?.anim).toEqual([['path', 1, 60, 0, [1200, 0, 0, 1], [0, 0, 0, 1]], ['face', 'path']])
     expect(withAnim(shard, shard.extra?.anim).shard).toBe(shard)
+  })
+
+  it('animOf carries the facing from a model\'s extra', () => {
+    const s = { ...newShard('Car'), extra: { anim: [SQUARE, ['face', 'upright']] } } as ShardModel
+    expect(animOf(s).map((m) => m.face)).toEqual(['upright'])
   })
 
   it('counts entries: one a motion, one more a facing path', () => {
