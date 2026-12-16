@@ -38,6 +38,8 @@ export declare function objectReach(s: Pick<ShardModel, 'vertices'>): number;
 /** The plain messages an editor shows when an edit meets a limit. */
 export declare const LIMITS: {
     readonly motions: "Up to 4 motions";
+    /** When the four are full and a path faces its travel, which takes one of them. */
+    readonly faceSlot: "Up to 4 motions, and facing a path takes one";
     readonly speed: "Top speed is 120 a minute";
     readonly slowest: "That is as slow as it goes";
     readonly points: "Up to 32 points";
@@ -81,10 +83,14 @@ export declare const SPEED_STEPS: readonly [0.1, 0.2, 0.25, 0.5, 0.75, 1, 1.5, 2
 export declare function stepSpeed(perMin: number, dir: 1 | -1): number;
 /** A number for showing: up to two decimals, no trailing zeros. */
 export declare function showNumber(n: number): string;
-/** The motions a raw `anim` holds, as an editor edits them (what a reader reads). */
+/** The motions a raw `anim` holds, as an editor edits them (what a reader reads, a path's `face` entry read onto it). */
 export declare function listOf(raw: readonly unknown[]): Motion[];
-/** The list as the field stores it (canonical, writeMotion). */
+/** The list as the field stores it (canonical, writeEntries: a facing path is two entries). */
 export declare function rawOf(list: readonly Motion[]): unknown[][];
+/** Whether another entry fits in the four (a facing path takes two). */
+export declare function roomFor(list: readonly Pick<Motion, 'word' | 'face'>[]): boolean;
+/** The message when the four are full: a facing path takes one of them. */
+export declare function fullNote(list: readonly Pick<Motion, 'word' | 'face'>[]): string;
 /** A preset added at the end, sized for an object reaching `size` ticks. */
 export declare function addPreset(list: readonly Motion[], id: PresetId, size: number): Edited;
 export declare function removeMotion(list: readonly Motion[], i: number): Edited;
@@ -126,6 +132,18 @@ export declare function setPoint(list: readonly Motion[], i: number, j: number, 
 export declare function addPoint(list: readonly Motion[], i: number, after?: number): Edited;
 export declare function removePoint(list: readonly Motion[], i: number, j: number): Edited;
 export declare function movePoint(list: readonly Motion[], i: number, j: number, dir: 1 | -1): Edited;
+/**
+ * Path i's facing (§1.14, Facing a path; ONOSENDAI's ALIGN TO PATH and
+ * UPRIGHT): `align` on or off, and `upright`, which needs `align`. `align`
+ * false clears both; `upright` is ignored while `align` is off. Turning it on
+ * takes one of the four entries, so it is refused with a note when they are
+ * full.
+ */
+export declare function setFace(list: readonly Motion[], i: number, align: boolean, upright: boolean): Edited;
+/** ALIGN TO PATH pressed on path i: on, or off with UPRIGHT cleared. */
+export declare function toggleAlign(list: readonly Motion[], i: number): Edited;
+/** UPRIGHT pressed on path i: only while ALIGN TO PATH is on. */
+export declare function toggleUpright(list: readonly Motion[], i: number): Edited;
 /** The longest cycle among the motions, in seconds: what a scrub runs through once. */
 export declare function cycleSeconds(list: readonly Pick<Motion, 'c' | 'b'>[]): number;
 /** Whether a rate stays within the field. */

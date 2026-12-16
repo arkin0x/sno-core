@@ -101,6 +101,22 @@ time the shorter way round (`stepPhases`). Under reduced motion it sets
 `held`, and the client then draws the object as written with no motion
 matrix: phase 0 is not the rest pose of an orbit or a path. An avatar ignores `anim`; that is the client's to apply.
 
+**Facing a path.** A `["face", "path"]` or `["face", "upright"]` entry right
+after a `path` (§1.14, Facing a path) is read onto that path as
+`Motion.face`, and its pose then also turns the object's front (§2 `-Z`) along
+each leg: `"path"` tilts with the leg, `"upright"` turns about the object's
+own `+Y` only. Corners turn over the half second around each waypoint, a half
+turn turns left, and the pose stays a pure function of the phase, so a client
+needs no change of its own beyond this version: `motionPose` writes the turn
+into the pose (`full` and `r`) and `composeRender` applies it. A `face` entry
+anywhere else is ignored, and counts as one of the four. `writeEntries` and
+`withAnim` write it back after its path, and `animEdit` has the editor's
+ALIGN TO PATH and UPRIGHT (`toggleAlign`, `toggleUpright`, `roomFor`). An
+editor that counts entries (for "up to four", or for entries it cannot read)
+counts with `entryCount` or `roomFor`, since a facing path is two entries. An
+object without the entry plays exactly as before. A walker client should
+treat a facing path as a motion that turns.
+
 **Carried objects.** `ShardModel.objects` is the payload's `objects`
 (DECK-0003 §1.10): the payloads of placed objects that travel inside the
 object that places them instead of as events of their own, keyed by the
@@ -144,7 +160,7 @@ point order, and omits it when empty.
 | `outline` | The edges of a set of faces |
 | `fingerprint` | An object's shape as canonical text, one letter-only token per triangle, for a similarity fingerprint such as Fanfares' `X` tag: the same under vertex and face order, winding, translation and recoloring, different under rotation, scale and mirroring |
 | `parts` | One object placing others (DECK-0003 §1.10): resolving placements through a client's fetch, with the depth, loop and placeholder rules, and where each one stands |
-| `anim` | Motion (DECK-0003 §1.14): reading `anim` as a reader must, the phase at a Unix time, each motion's pose, the composed matrix, and the canonical writer |
+| `anim` | Motion (DECK-0003 §1.14): reading `anim` as a reader must, the phase at a Unix time, each motion's pose (a facing path's turn included), the composed matrix, and the canonical writer |
 | `animEdit` | A motion editor's rules, in ticks and the §2 frame: presets, speed in cycles a minute, the flicker warning, edits that only ever hold what a writer may write |
 | `animClock` | The reader's clock (§1.14): when to correct the device clock, and the catch-up ease when the correction changes |
 | `clip` | Cutting a mesh to a box, and the color interpolated across the cut |
