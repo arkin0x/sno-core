@@ -15,7 +15,7 @@
  * this is taken); snocrash shows the §2 frame and model units.
  */
 
-import { gcd, MAX_MOTIONS, MAX_PER_SECOND, MAX_SECONDS, MAX_WEIGHT, PATH_MAX, PATH_MIN, readMotion, REACH, writeMotion, type Motion } from './anim.js'
+import { entryCount, gcd, MAX_MOTIONS, MAX_PER_SECOND, MAX_SECONDS, MAX_WEIGHT, PATH_MAX, PATH_MIN, readAnim, readMotion, REACH, writeEntries, type Motion, type PathFace } from './anim.js'
 import type { ShardModel } from './shards.js'
 
 const TICKS = 120
@@ -65,6 +65,8 @@ export function objectReach(s: Pick<ShardModel, 'vertices'>): number {
 /** The plain messages an editor shows when an edit meets a limit. */
 export const LIMITS = {
   motions: `Up to ${MAX_MOTIONS} motions`,
+  /** When the four are full and a path faces its travel, which takes one of them. */
+  faceSlot: `Up to ${MAX_MOTIONS} motions, and facing a path takes one`,
   speed: `Top speed is ${MAX_PER_SECOND * 60} a minute`,
   slowest: 'That is as slow as it goes',
   points: `Up to ${PATH_MAX} points`,
@@ -137,16 +139,24 @@ export function showNumber(n: number): string {
 
 // ---- edits -----------------------------------------------------------------------
 
-/** The motions a raw `anim` holds, as an editor edits them (what a reader reads). */
+/** The motions a raw `anim` holds, as an editor edits them (what a reader reads, a path's `face` entry read onto it). */
 export function listOf(raw: readonly unknown[]): Motion[] {
-  const out: Motion[] = []
-  for (const e of raw.slice(0, MAX_MOTIONS)) { const m = readMotion(e); if (m) out.push(m) }
-  return out
+  return readAnim(raw)
 }
 
-/** The list as the field stores it (canonical, writeMotion). */
+/** The list as the field stores it (canonical, writeEntries: a facing path is two entries). */
 export function rawOf(list: readonly Motion[]): unknown[][] {
-  return list.map(writeMotion)
+  return list.flatMap(writeEntries)
+}
+
+/** Whether another entry fits in the four (a facing path takes two). */
+export function roomFor(list: readonly Pick<Motion, 'word' | 'face'>[]): boolean {
+  return entryCount(list) < MAX_MOTIONS
+}
+
+/** The message when the four are full: a facing path takes one of them. */
+export function fullNote(list: readonly Pick<Motion, 'word' | 'face'>[]): string {
+  return entryCount(list) > list.length ? LIMITS.faceSlot : LIMITS.motions
 }
 
 const copy = (m: Motion): Motion => ({ ...m, p: [...m.p], pts: [...m.pts] })
@@ -154,7 +164,7 @@ const replace = (list: readonly Motion[], i: number, m: Motion): Motion[] => lis
 
 /** A preset added at the end, sized for an object reaching `size` ticks. */
 export function addPreset(list: readonly Motion[], id: PresetId, size: number): Edited {
-  if (list.length >= MAX_MOTIONS) return { list: [...list], note: LIMITS.motions }
+  if (!roomFor(list)) return { list: [...list], note: fullNote(list) }
   const preset = PRESETS.find((p) => p.id === id)
   const m = preset ? readMotion(preset.make(size)) : null
   return m ? { list: [...list, m] } : { list: [...list] }
@@ -328,6 +338,39 @@ export function movePoint(list: readonly Motion[], i: number, j: number, dir: 1 
   const pts = [...m.pts]
   for (let q = 0; q < 4; q++) [pts[j * 4 + q], pts[k * 4 + q]] = [pts[k * 4 + q], pts[j * 4 + q]]
   return { list: replace(list, i, { ...copy(m), pts }) }
+}
+
+// ---- facing a path ------------------------------------------------------------------
+
+/**
+ * Path i's facing (§1.14, Facing a path; ONOSENDAI's ALIGN TO PATH and
+ * UPRIGHT): `align` on or off, and `upright`, which needs `align`. `align`
+ * false clears both; `upright` is ignored while `align` is off. Turning it on
+ * takes one of the four entries, so it is refused with a note when they are
+ * full.
+ */
+export function setFace(list: readonly Motion[], i: number, align: boolean, upright: boolean): Edited {
+  const m = list[i]
+  if (!m || m.word !== 'path') return { list: [...list] }
+  const face: PathFace | undefined = align ? (upright ? 'upright' : 'path') : undefined
+  if (face === m.face) return { list: [...list] }
+  if (face && !m.face && !roomFor(list)) return { list: [...list], note: fullNote(list) }
+  const next = copy(m)
+  if (face) next.face = face
+  else delete next.face
+  return { list: replace(list, i, next) }
+}
+
+/** ALIGN TO PATH pressed on path i: on, or off with UPRIGHT cleared. */
+export function toggleAlign(list: readonly Motion[], i: number): Edited {
+  return setFace(list, i, !list[i]?.face, false)
+}
+
+/** UPRIGHT pressed on path i: only while ALIGN TO PATH is on. */
+export function toggleUpright(list: readonly Motion[], i: number): Edited {
+  const m = list[i]
+  if (!m?.face) return { list: [...list] }
+  return setFace(list, i, true, m.face !== 'upright')
 }
 
 /** The longest cycle among the motions, in seconds: what a scrub runs through once. */

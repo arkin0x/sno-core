@@ -37,6 +37,26 @@
  * top-level `anim` first, then `extra.anim`; `withAnim` writes `extra.anim`.
  * This is ONOSENDAI's lib/anim.ts (ONOSENDAI #735), moved here so both
  * clients read one copy.
+ *
+ * FACING A PATH (§1.14 "Facing a path", cyberspace #140, merged
+ * 2026-12-10; ONOSENDAI #1225). A `["face", "path"]` or `["face", "upright"]`
+ * entry written right after a `path` turns the object to face the way it
+ * travels along that path: its front, the §2 frame's -Z, along each leg, its
+ * top toward +Y. "path" tilts with the leg (on a leg within about eight
+ * degrees of straight up or down, the top turns toward +Z); "upright" turns
+ * about the object's own +Y only and keeps its heading on a leg straight up
+ * or down. A rest keeps the heading it arrived with, and a path run backward
+ * (c < 0) faces the way it actually goes. Each corner turns over
+ * min(¼ s, half the leg before, half the leg after) on each side of its
+ * waypoint (PATH_TURN_SECONDS), eased, as a pure function of the phase, so
+ * every reader whose clock agrees turns it alike. A corner between two
+ * exactly opposite legs (a two-point path's) is a tie for the shorter way,
+ * decided on whole ticks: it turns left as the object travels, about its top.
+ * The entry is not a motion: it is read onto the path before it
+ * (Motion.face), ignored anywhere else, and costs one of the four entries. A
+ * reader that does not know it (this package before 0.1.35) ignores it as an
+ * unknown word and still plays the path, unturned; an object without it
+ * plays exactly as before.
  */
 import { type ShardModel } from './shards.js';
 /** The payload field. */
@@ -57,6 +77,13 @@ export declare const MAX_WEIGHT = 1000;
 /** Waypoints a `path` may have (§1.14). */
 export declare const PATH_MIN = 2;
 export declare const PATH_MAX = 32;
+/** The facing entry's word: `["face", mode]` right after a `path` (§1.14, Facing a path). */
+export declare const FACE_WORD = "face";
+/** How a path's object faces its travel: tilting with each leg, or turning about its own +Y alone. The names §1.18 gives an avatar's ways of turning. */
+export type PathFace = 'path' | 'upright';
+export declare const PATH_FACES: readonly PathFace[];
+/** How long a facing path takes to turn through a corner, seconds, centred on the waypoint (less beside a shorter leg). */
+export declare const PATH_TURN_SECONDS = 0.5;
 export type Axis = 'x' | 'y' | 'z';
 /** The shared rate and phase of every motion. */
 export interface Rate {
@@ -76,16 +103,25 @@ export interface Motion extends Rate {
     p: number[];
     /** A path's waypoints, four integers each [x, y, z, w]; empty otherwise. */
     pts: number[];
+    /** A path's facing, from a `face` entry right after it; absent (the path moves without turning) otherwise. */
+    face?: PathFace;
 }
 /**
  * Where a motion moves a point, in the model frame: a turn of `angle`
- * radians about axis `axis` (right-handed; -1 for no turn), then a
- * translation `t` in ticks. Written in place.
+ * radians about axis `axis` (right-handed; -1 for no turn), or, when `full`,
+ * the turn `r` (a 3x3, row-major: a facing path's), then a translation `t`
+ * in ticks. Written in place. `full` and `r` are optional, so a pose made by
+ * hand as `{ axis, angle, t }` still composes: a facing path adds them the
+ * first time it turns the pose, and any other motion clears `full`.
  */
 export interface MotionPose {
     axis: number;
     angle: number;
     t: [number, number, number];
+    /** Whether `r` is the turn (and `axis`/`angle` are not). */
+    full?: boolean;
+    /** The turn when `full`: a row-major 3x3. */
+    r?: number[];
 }
 /** `ease(x) = 3x² − 2x³` (§1.14). */
 export declare function smoothstep(x: number): number;
@@ -105,8 +141,22 @@ export declare const MOTIONS: Readonly<Record<string, MotionDef>>;
 export declare function knownMotion(word: string): boolean;
 /** One entry read, or null: malformed, or a word this reader does not know. */
 export declare function readMotion(raw: unknown): Motion | null;
-/** A payload's `anim`, as a reader keeps it: the first four entries, each read or ignored (§1.14). Never throws. */
+/**
+ * The facing an entry names, when it is exactly `["face", "path"]` or
+ * `["face", "upright"]`; null otherwise (§1.14 rule 4: the names are exact).
+ * Not face.ts readFace, which reads an avatar's §1.18 `face` field.
+ */
+export declare function readPathFace(raw: unknown): PathFace | null;
+/**
+ * A payload's `anim`, as a reader keeps it: the first four entries, each
+ * read or ignored (§1.14), with a `face` entry read onto the path right
+ * before it, and ignored anywhere else: first, after a motion that is not a
+ * path, after an ignored entry, after another `face`. A `face` entry counts
+ * as one of the four. Never throws.
+ */
 export declare function readAnim(raw: unknown): Motion[];
+/** How many entries a list of motions takes when written: one each, and one more for each facing path. */
+export declare function entryCount(list: readonly Pick<Motion, 'word' | 'face'>[]): number;
 /** A model's motions, read once per model object. */
 export declare function animOf(s: Pick<ShardModel, 'extra'>): readonly Motion[];
 /** Whether a model moves at all (any motion it can read). */
@@ -143,6 +193,8 @@ export declare function gcd(a: number, b: number): number;
  * (180 − φ) mod 360 draws), a path's leg weights with no common factor.
  */
 export declare function writeMotion(m: Motion): unknown[];
+/** The entries a motion is written as: its own (writeMotion), and a facing path's `face` entry right after it. */
+export declare function writeEntries(m: Motion): unknown[][];
 /**
  * `s` with `anim` set to `raw`, read as a reader would and written back
  * canonically; an empty result removes the field. The same object when it
