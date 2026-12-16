@@ -78,6 +78,25 @@ export class Fetched {
         this.pubkey = pubkey;
     }
 }
+/**
+ * What a fetch hands back for an object it found but cannot open: an event
+ * whose payload is encrypted (a hidden object, §3.4, sealed with a key this
+ * reader does not hold, or an object for sale whose key it has not bought),
+ * with whatever the event shows in the clear. The placement is a placeholder,
+ * missing 'locked', carrying this, so a client can draw a stand-in that says
+ * something is there. A reader MUST NOT draw a hidden object's public preview
+ * as the object (§1.10, Reading a sealed part): `preview` is for the client's
+ * own stand-in (a picture, a caption), never geometry this package draws.
+ *
+ * When the client can open it after all (the key turns up), it answers the
+ * fetch with the payload instead, and the part is drawn like any other.
+ */
+export class Locked {
+    preview;
+    constructor(preview) {
+        this.preview = preview;
+    }
+}
 /** One string per placed object, whatever relay hint came with it: for caching and for finding loops. */
 export function refKey(ref) {
     return `${ref[0]}:${ref[1]}`;
@@ -234,6 +253,8 @@ export async function resolveParts(model, fetch, options) {
             if (!mayRead(charged))
                 return 'objects';
             got = fetch(ref).then((answer) => {
+                if (answer instanceof Locked)
+                    return { locked: answer };
                 const payload = answer instanceof Fetched ? answer.payload : answer;
                 const m = payload == null ? null : read(payload, key);
                 if (!m)
@@ -440,6 +461,8 @@ export async function resolveParts(model, fetch, options) {
                 const answer = await loading;
                 if (typeof answer === 'string')
                     return { part, ref, model: null, missing: answer, children: [] };
+                if ('locked' in answer)
+                    return { part, ref, model: null, missing: 'locked', locked: answer.locked, children: [] };
                 got = answer.model;
                 table = answer.table;
             }

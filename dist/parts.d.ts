@@ -37,7 +37,14 @@ export type Missing =
 /** Past MAX_PLACED, the most placements one resolve draws. */
  | 'budget'
 /** Past the distinct objects this resolve may read (MAX_MODELS): too many different objects, not too many placements. */
- | 'objects';
+ | 'objects'
+/**
+ * Found, but encrypted with a key this reader does not hold: the fetch
+ * answered with a Locked. A placeholder like any other (§1.10: a hidden
+ * object that does not open is missing), which a client may draw as a
+ * stand-in for something that exists rather than something that is gone.
+ */
+ | 'locked';
 /**
  * The most placements one resolve draws, at every depth together, placeholders
  * for loops and for levels past the depth bound included; past it, what is
@@ -93,6 +100,8 @@ export interface Placed {
      * being drawn or of a fetched object above it. Absent when it was fetched.
      */
     carried?: true;
+    /** With missing 'locked': what the fetch said about the object it could not open. */
+    locked?: Locked;
     /** Its own placements, resolved the same way. */
     children: Placed[];
 }
@@ -108,8 +117,26 @@ export declare class Fetched {
     constructor(payload: unknown, pubkey: string);
 }
 /**
+ * What a fetch hands back for an object it found but cannot open: an event
+ * whose payload is encrypted (a hidden object, §3.4, sealed with a key this
+ * reader does not hold, or an object for sale whose key it has not bought),
+ * with whatever the event shows in the clear. The placement is a placeholder,
+ * missing 'locked', carrying this, so a client can draw a stand-in that says
+ * something is there. A reader MUST NOT draw a hidden object's public preview
+ * as the object (§1.10, Reading a sealed part): `preview` is for the client's
+ * own stand-in (a picture, a caption), never geometry this package draws.
+ *
+ * When the client can open it after all (the key turns up), it answers the
+ * fetch with the payload instead, and the part is drawn like any other.
+ */
+export declare class Locked {
+    readonly preview?: unknown | undefined;
+    constructor(preview?: unknown | undefined);
+}
+/**
  * What a client passes in: the payload the reference names (parsed JSON), or a
- * Fetched with the event's pubkey, or null when there is none.
+ * Fetched with the event's pubkey, or a Locked for an event it found and cannot
+ * open, or null when there is none.
  */
 export type FetchRef = (ref: Ref) => Promise<unknown>;
 /** One string per placed object, whatever relay hint came with it: for caching and for finding loops. */

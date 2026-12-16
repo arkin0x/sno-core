@@ -41,6 +41,13 @@ export type Missing =
   | 'budget'
   /** Past the distinct objects this resolve may read (MAX_MODELS): too many different objects, not too many placements. */
   | 'objects'
+  /**
+   * Found, but encrypted with a key this reader does not hold: the fetch
+   * answered with a Locked. A placeholder like any other (§1.10: a hidden
+   * object that does not open is missing), which a client may draw as a
+   * stand-in for something that exists rather than something that is gone.
+   */
+  | 'locked'
 
 /**
  * The most placements one resolve draws, at every depth together, placeholders
@@ -100,6 +107,8 @@ export interface Placed {
    * being drawn or of a fetched object above it. Absent when it was fetched.
    */
   carried?: true
+  /** With missing 'locked': what the fetch said about the object it could not open. */
+  locked?: Locked
   /** Its own placements, resolved the same way. */
   children: Placed[]
 }
@@ -115,8 +124,26 @@ export class Fetched {
 }
 
 /**
+ * What a fetch hands back for an object it found but cannot open: an event
+ * whose payload is encrypted (a hidden object, §3.4, sealed with a key this
+ * reader does not hold, or an object for sale whose key it has not bought),
+ * with whatever the event shows in the clear. The placement is a placeholder,
+ * missing 'locked', carrying this, so a client can draw a stand-in that says
+ * something is there. A reader MUST NOT draw a hidden object's public preview
+ * as the object (§1.10, Reading a sealed part): `preview` is for the client's
+ * own stand-in (a picture, a caption), never geometry this package draws.
+ *
+ * When the client can open it after all (the key turns up), it answers the
+ * fetch with the payload instead, and the part is drawn like any other.
+ */
+export class Locked {
+  constructor(readonly preview?: unknown) {}
+}
+
+/**
  * What a client passes in: the payload the reference names (parsed JSON), or a
- * Fetched with the event's pubkey, or null when there is none.
+ * Fetched with the event's pubkey, or a Locked for an event it found and cannot
+ * open, or null when there is none.
  */
 export type FetchRef = (ref: Ref) => Promise<unknown>
 
@@ -338,14 +365,16 @@ export async function resolveParts(model: ShardModel, fetch: FetchRef, options?:
     overall.left--
     return true
   }
-  const fetched = new Map<string, Promise<{ model: ShardModel; table?: Record<string, unknown> } | Missing>>()
-  const load = (ref: Ref, charged: { left: number }): Promise<{ model: ShardModel; table?: Record<string, unknown> } | Missing> | 'objects' => {
+  type Loaded = { model: ShardModel; table?: Record<string, unknown> } | { locked: Locked } | Missing
+  const fetched = new Map<string, Promise<Loaded>>()
+  const load = (ref: Ref, charged: { left: number }): Promise<Loaded> | 'objects' => {
     const key = refKey(ref)
     let got = fetched.get(key)
     if (!got) {
       if (!mayRead(charged)) return 'objects'
       got = fetch(ref).then(
-        (answer) => {
+        (answer): Loaded => {
+          if (answer instanceof Locked) return { locked: answer }
           const payload = answer instanceof Fetched ? answer.payload : answer
           const m = payload == null ? null : read(payload, key)
           if (!m) return payload == null ? 'unreachable' as const : 'invalid' as const
@@ -507,6 +536,7 @@ export async function resolveParts(model: ShardModel, fetch: FetchRef, options?:
         if (loading === 'objects') return { part, ref, model: null, missing: 'objects', children: [] }
         const answer = await loading
         if (typeof answer === 'string') return { part, ref, model: null, missing: answer, children: [] }
+        if ('locked' in answer) return { part, ref, model: null, missing: 'locked', locked: answer.locked, children: [] }
         got = answer.model
         table = answer.table
       }
