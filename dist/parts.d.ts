@@ -127,11 +127,13 @@ export declare class Fetched {
  * own stand-in (a picture, a caption), never geometry this package draws.
  *
  * When the client can open it after all (the key turns up), it answers the
- * fetch with the payload instead, and the part is drawn like any other.
+ * fetch with the payload instead, and the part is drawn like any other. A
+ * Locked inside a Fetched is read the same. Recognised by `instanceof`, as
+ * Fetched is: a bundle must hold one copy of this package.
  */
-export declare class Locked {
-    readonly preview?: unknown | undefined;
-    constructor(preview?: unknown | undefined);
+export declare class Locked<P = unknown> {
+    readonly preview?: P | undefined;
+    constructor(preview?: P | undefined);
 }
 /**
  * What a client passes in: the payload the reference names (parsed JSON), or a
@@ -375,6 +377,15 @@ export declare function addPart(s: ShardModel, ref: Ref, place: Omit<Part, 'ref'
  * places is looked up in this table too and cannot be seen from here.
  */
 export declare function removeParts(s: ShardModel, indices: Iterable<number>): ShardModel;
+/**
+ * Where a placement stands in its parent's frame (column-major 4x4): a placed
+ * object by its own unit and the step (partMatrix); a placeholder as a cube
+ * one of the parent's units on a side, the step ignored. A step is checked
+ * only for being an integer on the wire, and a placeholder is often one for
+ * exactly that reason ('scale'), so a stranger's step of 5000 must not turn
+ * the cube, and every box framed round it, into infinity.
+ */
+export declare function placementMatrix(p: Pick<Placed, 'part' | 'model'>, parentUnit: number): number[];
 /** An axis-aligned box in the frame renderers draw in, in the object's own model units. */
 export interface Bounds {
     min: [number, number, number];
@@ -386,5 +397,5 @@ export interface Bounds {
  * unit cube, centred on where it stands. What a preview frames and what a
  * parent's extent grows to hold (§1.10). Null for nothing at all.
  */
-export declare function placedBounds(s: ShardModel, placed: Placed[]): Bounds | null;
+export declare function placedBounds(s: ShardModel, placed: readonly Placed[]): Bounds | null;
 //# sourceMappingURL=parts.d.ts.map

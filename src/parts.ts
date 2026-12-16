@@ -134,10 +134,12 @@ export class Fetched {
  * own stand-in (a picture, a caption), never geometry this package draws.
  *
  * When the client can open it after all (the key turns up), it answers the
- * fetch with the payload instead, and the part is drawn like any other.
+ * fetch with the payload instead, and the part is drawn like any other. A
+ * Locked inside a Fetched is read the same. Recognised by `instanceof`, as
+ * Fetched is: a bundle must hold one copy of this package.
  */
-export class Locked {
-  constructor(readonly preview?: unknown) {}
+export class Locked<P = unknown> {
+  constructor(readonly preview?: P) {}
 }
 
 /**
@@ -375,6 +377,7 @@ export async function resolveParts(model: ShardModel, fetch: FetchRef, options?:
       got = fetch(ref).then(
         (answer): Loaded => {
           if (answer instanceof Locked) return { locked: answer }
+          if (answer instanceof Fetched && answer.payload instanceof Locked) return { locked: answer.payload }
           const payload = answer instanceof Fetched ? answer.payload : answer
           const m = payload == null ? null : read(payload, key)
           if (!m) return payload == null ? 'unreachable' as const : 'invalid' as const
@@ -808,6 +811,18 @@ export function removeParts(s: ShardModel, indices: Iterable<number>): ShardMode
   return out
 }
 
+/**
+ * Where a placement stands in its parent's frame (column-major 4x4): a placed
+ * object by its own unit and the step (partMatrix); a placeholder as a cube
+ * one of the parent's units on a side, the step ignored. A step is checked
+ * only for being an integer on the wire, and a placeholder is often one for
+ * exactly that reason ('scale'), so a stranger's step of 5000 must not turn
+ * the cube, and every box framed round it, into infinity.
+ */
+export function placementMatrix(p: Pick<Placed, 'part' | 'model'>, parentUnit: number): number[] {
+  return p.model ? partMatrix(p.part, parentUnit, p.model.unit) : partMatrix({ ...p.part, step: 0 }, parentUnit, parentUnit)
+}
+
 /** An axis-aligned box in the frame renderers draw in, in the object's own model units. */
 export interface Bounds { min: [number, number, number]; max: [number, number, number] }
 
@@ -817,7 +832,7 @@ export interface Bounds { min: [number, number, number]; max: [number, number, n
  * unit cube, centred on where it stands. What a preview frames and what a
  * parent's extent grows to hold (§1.10). Null for nothing at all.
  */
-export function placedBounds(s: ShardModel, placed: Placed[]): Bounds | null {
+export function placedBounds(s: ShardModel, placed: readonly Placed[]): Bounds | null {
   const min: [number, number, number] = [Infinity, Infinity, Infinity]
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
   const take = (p: number[]): void => { for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p[k]); max[k] = Math.max(max[k], p[k]) } }
@@ -825,7 +840,7 @@ export function placedBounds(s: ShardModel, placed: Placed[]): Bounds | null {
   for (const p of placed) {
     const inner: Bounds | null = p.model ? placedBounds(p.model, p.children) : { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }
     if (!inner) continue
-    const m = partMatrix(p.part, s.unit, p.model ? p.model.unit : s.unit)
+    const m = placementMatrix(p, s.unit)
     for (const x of [inner.min[0], inner.max[0]]) for (const y of [inner.min[1], inner.max[1]]) for (const z of [inner.min[2], inner.max[2]]) {
       take([0, 1, 2].map((r) => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]))
     }

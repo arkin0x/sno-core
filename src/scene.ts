@@ -15,10 +15,16 @@
  * client's.
  */
 
-import { partMatrix, placedBounds, resolveParts, type Bounds, type FetchRef, type Locked, type Missing, type Placed, type ResolveOptions } from './parts.js'
+import { placedBounds, placementMatrix, resolveParts, type Bounds, type FetchRef, type Locked, type Missing, type Placed, type ResolveOptions } from './parts.js'
 import type { Part, Ref, ShardModel } from './shards.js'
 
-/** One thing a scene draws: an object, or a placeholder where one would stand. */
+/**
+ * One thing a scene draws: an object, or a placeholder where one would stand.
+ * A placeholder is a cube one of its parent's units on a side, centred on the
+ * node's origin (§1.10's reference look). Only the root is posed, stood on the
+ * Earth or turned by `spin`; a placed object loses `up`, `spin` and `origin`
+ * (§1.10), and `local` already says everything about where it stands.
+ */
 export interface SceneNode {
   /** The object drawn here, or null for a placeholder. */
   model: ShardModel | null
@@ -26,6 +32,14 @@ export interface SceneNode {
   parent: number
   /** How many placements down from the root: 0 for the root, 1 for what it places. */
   depth: number
+  /**
+   * Which placement this is at each level from the root, as positions in the
+   * lists resolveParts gives: [] for the root, [2] for the root's third, [2, 0]
+   * for the first of that one's. Stable while the build is the same, so a
+   * renderer can key a node by it (`path.join('.')`), and a client can name a
+   * part by it (the one to unlock, say) when the list around it changes.
+   */
+  path: number[]
   /** The placement that stands it here, or null for the root. */
   part: Part | null
   /** The reference it was placed by, or null for the root. */
@@ -59,6 +73,13 @@ export interface SceneCounts {
   placeholders: number
   /** Placeholders for objects found but not opened (missing 'locked'). */
   locked: number
+  /**
+   * Placeholders that stand for placements cut by a budget (missing 'budget'
+   * or 'objects'). A 'budget' placeholder stands for every placement of its
+   * object that was not drawn, so `placements` counts what was drawn and
+   * marked, not every placement written.
+   */
+  cut: number
 }
 
 /** An object with its parts placed: what a renderer draws, how much of it there is, and the box it fills. */
@@ -71,10 +92,10 @@ export interface AssembledScene {
 }
 
 /** The column-major 4x4 identity. */
-export const IDENTITY: readonly number[] = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+const IDENTITY: readonly number[] = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
 
 /** a x b, both column-major 4x4. */
-export function mul4(a: readonly number[], b: readonly number[]): number[] {
+function mul4(a: readonly number[], b: readonly number[]): number[] {
   const o = new Array<number>(16)
   for (let c = 0; c < 4; c++) {
     for (let r = 0; r < 4; r++) {
@@ -85,15 +106,6 @@ export function mul4(a: readonly number[], b: readonly number[]): number[] {
 }
 
 /**
- * Where a placement stands in its parent's frame. A placed object by its own
- * unit and the step (partMatrix); a placeholder as a cube one of the parent's
- * units on a side, scaled by the step, as placedBounds frames it.
- */
-function localOf(p: Placed, parentUnit: number): number[] {
-  return partMatrix(p.part, parentUnit, p.model ? p.model.unit : parentUnit)
-}
-
-/**
  * `root` and what resolveParts placed for it, as one flat scene: nodes root
  * first and parents before children, each with its place in its parent's frame
  * and in the root's, the counts a viewer shows, and the bounds a camera
@@ -101,15 +113,16 @@ function localOf(p: Placed, parentUnit: number): number[] {
  * geometry, so an object that places nothing is drawn exactly as before.
  */
 export function assembleScene(root: ShardModel, placed: readonly Placed[]): AssembledScene {
-  const nodes: SceneNode[] = [{ model: root, parent: -1, depth: 0, part: null, ref: null, local: [...IDENTITY], matrix: [...IDENTITY] }]
-  const counts: SceneCounts = { vertices: root.vertices.length, faces: root.faces.length, placements: 0, drawn: 0, placeholders: 0, locked: 0 }
+  const nodes: SceneNode[] = [{ model: root, parent: -1, depth: 0, path: [], part: null, ref: null, local: [...IDENTITY], matrix: [...IDENTITY] }]
+  const counts: SceneCounts = { vertices: root.vertices.length, faces: root.faces.length, placements: 0, drawn: 0, placeholders: 0, locked: 0, cut: 0 }
   const visit = (list: readonly Placed[], parent: number, parentModel: ShardModel, depth: number): void => {
-    for (const p of list) {
-      const local = localOf(p, parentModel.unit)
+    for (const [i, p] of list.entries()) {
+      const local = placementMatrix(p, parentModel.unit)
       const node: SceneNode = {
         model: p.model,
         parent,
         depth,
+        path: [...nodes[parent].path, i],
         part: p.part,
         ref: p.ref ?? null,
         local,
@@ -128,11 +141,12 @@ export function assembleScene(root: ShardModel, placed: readonly Placed[]): Asse
       } else {
         counts.placeholders++
         if (p.missing === 'locked') counts.locked++
+        if (p.missing === 'budget' || p.missing === 'objects') counts.cut++
       }
     }
   }
   visit(placed, 0, root, 1)
-  return { nodes, counts, bounds: placedBounds(root, placed as Placed[]) }
+  return { nodes, counts, bounds: placedBounds(root, placed) }
 }
 
 /**

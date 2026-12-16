@@ -14,11 +14,11 @@
  * Pure and synchronous: the fetching is resolveParts', and that is the
  * client's.
  */
-import { partMatrix, placedBounds, resolveParts } from './parts.js';
+import { placedBounds, placementMatrix, resolveParts } from './parts.js';
 /** The column-major 4x4 identity. */
-export const IDENTITY = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+const IDENTITY = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 /** a x b, both column-major 4x4. */
-export function mul4(a, b) {
+function mul4(a, b) {
     const o = new Array(16);
     for (let c = 0; c < 4; c++) {
         for (let r = 0; r < 4; r++) {
@@ -28,14 +28,6 @@ export function mul4(a, b) {
     return o;
 }
 /**
- * Where a placement stands in its parent's frame. A placed object by its own
- * unit and the step (partMatrix); a placeholder as a cube one of the parent's
- * units on a side, scaled by the step, as placedBounds frames it.
- */
-function localOf(p, parentUnit) {
-    return partMatrix(p.part, parentUnit, p.model ? p.model.unit : parentUnit);
-}
-/**
  * `root` and what resolveParts placed for it, as one flat scene: nodes root
  * first and parents before children, each with its place in its parent's frame
  * and in the root's, the counts a viewer shows, and the bounds a camera
@@ -43,15 +35,16 @@ function localOf(p, parentUnit) {
  * geometry, so an object that places nothing is drawn exactly as before.
  */
 export function assembleScene(root, placed) {
-    const nodes = [{ model: root, parent: -1, depth: 0, part: null, ref: null, local: [...IDENTITY], matrix: [...IDENTITY] }];
-    const counts = { vertices: root.vertices.length, faces: root.faces.length, placements: 0, drawn: 0, placeholders: 0, locked: 0 };
+    const nodes = [{ model: root, parent: -1, depth: 0, path: [], part: null, ref: null, local: [...IDENTITY], matrix: [...IDENTITY] }];
+    const counts = { vertices: root.vertices.length, faces: root.faces.length, placements: 0, drawn: 0, placeholders: 0, locked: 0, cut: 0 };
     const visit = (list, parent, parentModel, depth) => {
-        for (const p of list) {
-            const local = localOf(p, parentModel.unit);
+        for (const [i, p] of list.entries()) {
+            const local = placementMatrix(p, parentModel.unit);
             const node = {
                 model: p.model,
                 parent,
                 depth,
+                path: [...nodes[parent].path, i],
                 part: p.part,
                 ref: p.ref ?? null,
                 local,
@@ -72,6 +65,8 @@ export function assembleScene(root, placed) {
                 counts.placeholders++;
                 if (p.missing === 'locked')
                     counts.locked++;
+                if (p.missing === 'budget' || p.missing === 'objects')
+                    counts.cut++;
             }
         }
     };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Locked, MAX_PART_DEPTH, refKey, resolveParts, type FetchRef } from './parts.js'
-import { IDENTITY, assembleScene, mul4, resolveScene } from './scene.js'
+import { Fetched, Locked, MAX_PART_DEPTH, placedBounds, refKey, resolveParts, type FetchRef } from './parts.js'
+import { assembleScene, resolveScene } from './scene.js'
 import { drawnOpacity, flatten, fromPayload, type Ref, type ShardModel } from './shards.js'
 
 // DECK-0003 §1.10: one object placing others, drawn as one scene.
@@ -56,8 +56,9 @@ describe('an object that places nothing', () => {
     const scene = await resolveScene(s, fetch)
     expect(scene.nodes).toHaveLength(1)
     expect(scene.nodes[0]).toMatchObject({ model: s, parent: -1, depth: 0, part: null, ref: null })
-    expect(scene.nodes[0].matrix).toEqual([...IDENTITY])
-    expect(scene.counts).toEqual({ vertices: 3, faces: 1, placements: 0, drawn: 0, placeholders: 0, locked: 0 })
+    expect(scene.nodes[0].matrix).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    expect(scene.nodes[0].path).toEqual([])
+    expect(scene.counts).toEqual({ vertices: 3, faces: 1, placements: 0, drawn: 0, placeholders: 0, locked: 0, cut: 0 })
     expect(scene.bounds).toEqual({ min: [0, 0, 0], max: [1, 1, 0] })
     expect(asked).toEqual([])
   })
@@ -87,7 +88,7 @@ describe('the spec\'s own examples', () => {
     // Drawn from the table, and no relay is asked for the address.
     expect(asked).toEqual([])
     expect(scene.nodes.map((n) => [n.parent, n.depth, n.carried ?? false])).toEqual([[-1, 0, false], [0, 1, true], [0, 1, true]])
-    expect(scene.counts).toEqual({ vertices: 8, faces: 8, placements: 2, drawn: 2, placeholders: 0, locked: 0 })
+    expect(scene.counts).toEqual({ vertices: 8, faces: 8, placements: 2, drawn: 2, placeholders: 0, locked: 0, cut: 0 })
     const [, first, second] = scene.nodes
     // Each keeps its own opacity: forty percent, whatever the parent's.
     expect(drawnOpacity(first.model!)).toBeCloseTo(0.4)
@@ -140,7 +141,8 @@ describe('placements nest', () => {
     // 1 unit, then 1 of the child's units, which are 2 of the root's: 3.
     expect(placedVertices(grand.model!, grand.matrix)).toEqual([[3, 0, 0]])
     // `matrix` is the parent's matrix times the node's own `local`.
-    expect(grand.matrix).toEqual(mul4(scene.nodes[1].matrix, grand.local))
+    expect(apply(grand.matrix, [0, 0, 0])).toEqual(apply(scene.nodes[1].matrix, apply(grand.local, [0, 0, 0])))
+    expect(scene.nodes.map((n) => n.path)).toEqual([[], [0], [0, 0]])
   })
 
   it('counts a part placed many times once per placement', async () => {
@@ -148,7 +150,7 @@ describe('placements nest', () => {
     const root = read({ refs: [addr('tile')], parts: [0, 1, 2].map((i) => [0, i * 120, 0, 0, 0, 0, 0, 0]) })
     const scene = await resolveScene(root, fetch)
     expect(asked).toHaveLength(1)
-    expect(scene.counts).toEqual({ vertices: 1 + 3 * 4, faces: 3 * 2, placements: 3, drawn: 3, placeholders: 0, locked: 0 })
+    expect(scene.counts).toEqual({ vertices: 1 + 3 * 4, faces: 3 * 2, placements: 3, drawn: 3, placeholders: 0, locked: 0, cut: 0 })
   })
 })
 
@@ -161,7 +163,7 @@ describe('what cannot be drawn is a placeholder, never a rejection', () => {
     expect(scene.nodes[1].model).toBeNull()
     // The placeholder's cube stands at its placement, one of the parent's units.
     expect(apply(scene.nodes[1].matrix, [0, 0, 0])).toEqual([2, 0, 0])
-    expect(scene.counts).toEqual({ vertices: 1, faces: 0, placements: 2, drawn: 0, placeholders: 2, locked: 0 })
+    expect(scene.counts).toEqual({ vertices: 1, faces: 0, placements: 2, drawn: 0, placeholders: 2, locked: 0, cut: 0 })
   })
 
   it('a loop and a level past the depth bound are nodes too', async () => {
@@ -193,7 +195,7 @@ describe('a part found but not opened is locked', () => {
     expect(placed[0].model).toBeNull()
     expect(asked).toHaveLength(2)
     const scene = assembleScene(root, placed)
-    expect(scene.counts).toEqual({ vertices: 2, faces: 0, placements: 3, drawn: 1, placeholders: 2, locked: 2 })
+    expect(scene.counts).toEqual({ vertices: 2, faces: 0, placements: 3, drawn: 1, placeholders: 2, locked: 2, cut: 0 })
     expect(scene.nodes[2].locked?.preview).toBe(preview)
     expect(apply(scene.nodes[2].matrix, [0, 0, 0])).toEqual([2, 0, 0])
   })
@@ -214,5 +216,59 @@ describe('a part found but not opened is locked', () => {
     const opened = await resolveScene(root, fetch)
     expect(opened.counts).toMatchObject({ locked: 0, drawn: 1 })
     expect(opened.nodes[1].model?.name).toBe('bought')
+  })
+})
+
+describe('review of #40', () => {
+  it('a stranger\'s absurd step never turns a placeholder, or the bounds, into infinity', async () => {
+    const { fetch } = relayOf({ huge: payload({ name: 'huge' }) })
+    const root = read({ refs: [addr('gone'), addr('huge')], parts: [[0, 240, 0, 0, 0, 0, 0, 5000], [1, 0, 0, 0, 0, 0, 0, 90]] })
+    const scene = await resolveScene(root, fetch)
+    expect(scene.nodes.map((n) => n.missing)).toEqual([undefined, 'unreachable', 'scale'])
+    for (const n of scene.nodes) expect(n.matrix.every(Number.isFinite)).toBe(true)
+    // Each placeholder is one of the root's units, where it stands.
+    expect(apply(scene.nodes[1].matrix, [0.5, 0.5, 0.5])).toEqual([2.5, 0.5, 0.5])
+    expect(apply(scene.nodes[2].matrix, [0.5, 0, 0])).toEqual([0.5, 0, 0])
+    expect(scene.bounds).toEqual({ min: [-0.5, -0.5, -0.5], max: [2.5, 0.5, 0.5] })
+    expect(placedBounds(root, await resolveParts(root, fetch))).toEqual(scene.bounds)
+  })
+
+  it('a Locked inside a Fetched is locked', async () => {
+    const root = read({ refs: [['e', 'cd'.repeat(32)]], parts: [[0, 0, 0, 0, 0, 0, 0, 0]] })
+    const placed = await resolveParts(root, async () => new Fetched(new Locked('pic'), PK))
+    expect(placed[0].missing).toBe('locked')
+    expect(placed[0].locked?.preview).toBe('pic')
+  })
+
+  it('a Locked deep beneath a carried object is a node there, with its path', async () => {
+    const mid = `33331:${PK}:mid`
+    const root = fromPayload({
+      v: 2, name: 'r', unit: 0, mode: 'solid', vertices: [], colors: [], faces: [],
+      refs: [['a', mid]], parts: [[0, 0, 0, 0, 0, 0, 0, 0]],
+      objects: { [mid]: payload({ refs: [addr('open'), addr('paid')], parts: [[0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0]] }) },
+    }, 'r')!
+    const scene = await resolveScene(root, async (r) => (r[1].endsWith(':paid') ? new Locked() : payload()), { author: PK })
+    const locked = scene.nodes.find((n) => n.missing === 'locked')!
+    expect(locked.path).toEqual([0, 1])
+    expect(locked.depth).toBe(2)
+    expect(scene.counts).toMatchObject({ drawn: 2, locked: 1 })
+  })
+
+  it('counts the placeholders a budget leaves as cut', async () => {
+    const { fetch } = relayOf({ tile: payload() })
+    const root = read({ refs: [addr('tile')], parts: [0, 1, 2, 3].map(() => [0, 0, 0, 0, 0, 0, 0, 0]) })
+    const scene = assembleScene(root, await resolveParts(root, fetch, { budget: { left: 2 } }))
+    expect(scene.counts).toMatchObject({ drawn: 2, placeholders: 1, cut: 1, placements: 3 })
+  })
+
+  it('turns about X by a turn that is not a quarter, as partMatrix does', async () => {
+    const { fetch } = relayOf({ rod: payload({ vertices: [[0, 1, 0]] }) })
+    const root = read({ vertices: [], colors: [], refs: [addr('rod')], parts: [[0, 0, 0, 0, 30, 0, 0, 0]] })
+    const scene = await resolveScene(root, fetch)
+    const [x, y, z] = placedVertices(scene.nodes[1].model!, scene.nodes[1].matrix)[0]
+    // About +X, right handed: +Y turns toward +Z.
+    expect(x).toBe(0)
+    expect(y).toBeCloseTo(Math.cos(Math.PI / 6))
+    expect(z).toBeCloseTo(Math.sin(Math.PI / 6))
   })
 })

@@ -149,12 +149,14 @@ answers with the payload instead and the part draws like any other.
 
 **One scene.** `assembleScene(model, placed)` turns the root and what
 `resolveParts` placed into one flat list a renderer walks: the root first, then
-each placement depth first, each node with its `parent`, its `local` matrix
+each placement depth first, each node with its `parent`, its `path` (which
+placement it is at each level: a stable key), its `local` matrix
 (partMatrix: apply it inside the parent's own motion, since a parent's motion
 carries its parts) and its `matrix` in the root's frame at rest; a placeholder
-is a node too. With it come the counts a viewer shows (vertices and faces drawn,
-once per placement; placements, drawn, placeholders, locked) and the bounds a
-camera frames. `resolveScene(model, fetch, options)` does both, and asks
+is a node too, a cube one of its parent's units on a side (its step ignored:
+`placementMatrix`). With it come the counts a viewer shows (vertices and faces
+drawn, once per placement; placements, drawn, placeholders, locked, and those
+cut by a budget) and the bounds a camera frames. `resolveScene(model, fetch, options)` does both, and asks
 nothing for an object that places nothing. Matrices are column-major (three.js
 `Matrix4.fromArray`), in the frame `flatten` gives vertices in.
 
